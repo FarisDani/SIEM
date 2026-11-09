@@ -1,5 +1,5 @@
 {
-  "active_node_id": "node_754cd227",
+  "active_node_id": "node_96bb8bdc",
   "source_mode": "SSH_REMOTE",
   "nodes": [
     {
@@ -43,21 +43,21 @@
       "name": "acer new",
       "type": "SSH_REMOTE",
       "host": "172.16.3.52",
-      "port": 3000,
-      "user": "siem-monitor",
-      "password": "Siem@Indriati2026!",
+      "port": 8088,
+      "user": "win-siem",
+      "password": "user123",
       "key_path": "",
       "poll_interval_seconds": 1.0,
       "enabled": true
     },
     {
       "id": "node_d6f41b59",
-      "name": "siem-monitor (Ubuntu Linux)",
+      "name": "siem(Ubuntu Linux)",
       "type": "SSH_REMOTE",
       "host": "172.16.6.166",
-      "port": 22,
-      "user": "siem-monitor",
-      "password": "Siem@Indriati2026!",
+      "port": 3000,
+      "user": "linux-siem",
+      "password": "user123",
       "key_path": "",
       "poll_interval_seconds": 1.0,
       "enabled": true
@@ -67,9 +67,9 @@
       "name": "pc diki",
       "type": "SSH_REMOTE",
       "host": "192.168.27.202",
-      "port": 3000,
+      "port": 8088,
       "user": "siem-monitor",
-      "password": "Siem@Indriati2026!",
+      "password": "diki-siem",
       "key_path": "",
       "poll_interval_seconds": 1.0,
       "enabled": true

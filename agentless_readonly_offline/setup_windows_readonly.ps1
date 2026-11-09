@@ -12,11 +12,11 @@
 # ===============================================================================
 
 param(
-    [Parameter(Position=0)]
+    [Parameter(Position = 0)]
     [int]$Port = 0,
-    [Parameter(Position=1)]
+    [Parameter(Position = 1)]
     [string]$Username = "",
-    [Parameter(Position=2)]
+    [Parameter(Position = 2)]
     [string]$Password = ""
 )
 
@@ -47,7 +47,7 @@ $sshdBinPath = $null
 function Reset-SshDataAcl {
     param([string]$Dir)
     $sidSystem = New-Object System.Security.Principal.SecurityIdentifier("S-1-5-18")
-    $sidAdmin  = New-Object System.Security.Principal.SecurityIdentifier("S-1-5-32-544")
+    $sidAdmin = New-Object System.Security.Principal.SecurityIdentifier("S-1-5-32-544")
     try {
         $dacl = New-Object System.Security.AccessControl.DirectorySecurity
         $dacl.SetOwner($sidAdmin)
@@ -55,7 +55,8 @@ function Reset-SshDataAcl {
         $dacl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sidSystem, "FullControl", "ContainerInherit,ObjectInherit", "None", "Allow")))
         $dacl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sidAdmin, "FullControl", "ContainerInherit,ObjectInherit", "None", "Allow")))
         Set-Acl -Path $Dir -AclObject $dacl
-    } catch {}
+    }
+    catch {}
     Get-ChildItem -Path $Dir -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object {
         try {
             if ($_.PSIsContainer) {
@@ -64,7 +65,8 @@ function Reset-SshDataAcl {
                 $acl.SetAccessRuleProtection($true, $false)
                 $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sidSystem, "FullControl", "ContainerInherit,ObjectInherit", "None", "Allow")))
                 $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sidAdmin, "FullControl", "ContainerInherit,ObjectInherit", "None", "Allow")))
-            } else {
+            }
+            else {
                 $acl = New-Object System.Security.AccessControl.FileSecurity
                 $acl.SetOwner($sidAdmin)
                 $acl.SetAccessRuleProtection($true, $false)
@@ -72,7 +74,8 @@ function Reset-SshDataAcl {
                 $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sidAdmin, "FullControl", "Allow")))
             }
             Set-Acl -Path $_.FullName -AclObject $acl
-        } catch {}
+        }
+        catch {}
     }
 }
 
@@ -93,7 +96,8 @@ if ($inboxRegistered) {
     # OpenSSH bawaan Windows sudah terpasang & terdaftar resmi -> pakai apa adanya
     $sshdBinPath = "$sysOpenSSHDir\sshd.exe"
     Write-Host "    [OK] Memakai OpenSSH bawaan Windows (System32), service terdaftar resmi." -ForegroundColor Green
-} else {
+}
+else {
     if (-not (Test-Path (Join-Path $localBinDir "install-sshd.ps1"))) {
         Write-Host "    [ERROR] Paket offline tidak lengkap: '$localBinDir\install-sshd.ps1' tidak ditemukan!" -ForegroundColor Red
         exit 1
@@ -118,7 +122,8 @@ if ($inboxRegistered) {
     $installOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& '$progOpenSSH\install-sshd.ps1' -Confirm:`$false" 2>&1 | Out-String
     if (Get-Service -Name "sshd" -ErrorAction SilentlyContinue) {
         Write-Host "    [OK] Service 'sshd' terdaftar ulang dengan benar." -ForegroundColor Green
-    } else {
+    }
+    else {
         Write-Host "    [ERROR] Registrasi service gagal. Pesan installer:" -ForegroundColor Red
         Write-Host $installOut -ForegroundColor Gray
         Write-Host "    (Jika tertulis 'marked for deletion', tutup jendela Services lalu reboot dan jalankan ulang.)" -ForegroundColor Yellow
@@ -138,14 +143,15 @@ if (-not (Test-Path $sshDataDir)) {
 
 $keygenBin = Join-Path ([System.IO.Path]::GetDirectoryName($sshdBinPath)) "ssh-keygen.exe"
 if (Test-Path $keygenBin) {
-    foreach ($kt in @(@{t='ed25519'; f='ssh_host_ed25519_key'; b=$null}, @{t='rsa'; f='ssh_host_rsa_key'; b='2048'})) {
+    foreach ($kt in @(@{t = 'ed25519'; f = 'ssh_host_ed25519_key'; b = $null }, @{t = 'rsa'; f = 'ssh_host_rsa_key'; b = '2048' })) {
         $kf = Join-Path $sshDataDir $kt.f
         if (-not (Test-Path $kf) -or (Get-Item $kf).Length -eq 0) {
             Remove-Item "$kf*" -Force -ErrorAction SilentlyContinue
             Write-Host "    -> Membuat host key $($kt.t)..." -ForegroundColor Yellow
             if ($kt.b) {
                 & $keygenBin -t $kt.t -b $kt.b -f $kf -N '""' -q *>$null
-            } else {
+            }
+            else {
                 & $keygenBin -t $kt.t -f $kf -N '""' -q *>$null
             }
         }
@@ -178,7 +184,8 @@ try {
     }
     [System.IO.File]::WriteAllText($configFile, $sshdConfigContent, $utf8NoBom)
     Write-Host "    [OK] sshd_config berhasil ditulis (Port $targetPort)." -ForegroundColor Green
-} catch {
+}
+catch {
     Write-Host "    [WARNING] Gagal menulis sshd_config: $($_.Exception.Message)" -ForegroundColor Yellow
 }
 Reset-SshDataAcl -Dir $sshDataDir
@@ -188,7 +195,8 @@ $testOut = & $sshdBinPath -t 2>&1 | Out-String
 if ($LASTEXITCODE -ne 0) {
     Write-Host "    [ERROR] Validasi sshd_config / host key gagal:" -ForegroundColor Red
     Write-Host $testOut -ForegroundColor Gray
-} else {
+}
+else {
     Write-Host "    [OK] Validasi konfigurasi & host key: VALID." -ForegroundColor Green
 }
 
@@ -202,7 +210,8 @@ $userExists = $false
 try {
     $existing = Get-LocalUser -Name $monitorUser -ErrorAction SilentlyContinue
     if ($existing) { $userExists = $true }
-} catch {}
+}
+catch {}
 
 if (-not $userExists) {
     $netCheck = & net user $monitorUser 2>&1
@@ -218,18 +227,21 @@ if ($userExists) {
     try {
         Set-LocalUser -Name $monitorUser -Password $secPass -PasswordNeverExpires $true -AccountNeverExpires $true -ErrorAction SilentlyContinue
         $accountReady = $true
-    } catch {}
+    }
+    catch {}
     if (-not $accountReady) {
         & net user $monitorUser $monitorPass /active:yes *>$null
         $accountReady = $true
     }
     Write-Host "    [INFO] Akun '$monitorUser' sudah ada. Password disinkronkan." -ForegroundColor Green
-} else {
+}
+else {
     # Buat akun baru - gunakan Description pendek (<= 48 karakter) agar tidak ditolak Windows
     try {
         New-LocalUser -Name $monitorUser -Password $secPass -FullName "SIEM Monitor" -Description "SIEM Read-Only Telemetry" -PasswordNeverExpires -ErrorAction Stop | Out-Null
         $accountReady = $true
-    } catch {
+    }
+    catch {
         # Fallback deterministik ke net user jika New-LocalUser gagal
         & net user $monitorUser $monitorPass /add /comment:"SIEM ReadOnly" /expires:never *>$null
         if ($LASTEXITCODE -eq 0) {
@@ -247,21 +259,86 @@ if ($userExists) {
 # PASTIKAN akun BUKAN Administrator
 try {
     Remove-LocalGroupMember -Group "Administrators" -Member $monitorUser -ErrorAction SilentlyContinue
-} catch {}
+}
+catch {}
 & net localgroup "Administrators" $monitorUser /delete *>$null
 
 # Masukkan HANYA ke grup read-only telemetri (support English dan Indonesian Windows)
 $readonlyGroups = @(
     "Performance Monitor Users", "Pengguna Monitor Performa",
+    "Performance Log Users", "Pengguna Log Kinerja",
     "Distributed COM Users", "Pengguna COM Terdistribusi"
 )
 foreach ($grp in $readonlyGroups) {
     try {
         Add-LocalGroupMember -Group $grp -Member $monitorUser -ErrorAction SilentlyContinue
-    } catch {}
+    }
+    catch {}
     & net localgroup "$grp" $monitorUser /add *>$null
 }
 Write-Host "    [VERIFIKASI] User '$monitorUser' 100% NON-ADMINISTRATOR (Least Privilege)." -ForegroundColor Green
+
+# Delegasi Izin WMI Read-Only pada root\cimv2 dan root\wmi (wajib agar query telemetri tidak hang)
+Write-Host "    -> Menerapkan izin WMI Read-Only Namespace (root\cimv2 & root\wmi)..." -ForegroundColor Cyan
+$userSid = $null
+try {
+    $uLoc = Get-LocalUser -Name $monitorUser -ErrorAction SilentlyContinue
+    if ($uLoc -and $uLoc.SID) {
+        $userSid = $uLoc.SID.Value
+    }
+}
+catch {}
+
+if (-not $userSid) {
+    try {
+        $ntAccount = New-Object System.Security.Principal.NTAccount($env:COMPUTERNAME, $monitorUser)
+        $userSid = $ntAccount.Translate([System.Security.Principal.SecurityIdentifier]).Value
+    }
+    catch {}
+}
+
+if ($userSid) {
+    Write-Host "    -> SID User $monitorUser : $userSid" -ForegroundColor Gray
+    $namespaces = @("root\cimv2", "root\wmi")
+    foreach ($ns in $namespaces) {
+        try {
+            $sec = [wmiclass]"$ns`:__SystemSecurity"
+            if ($sec) {
+                $res = $sec.GetSecurityDescriptor()
+                if ($res.ReturnValue -eq 0) {
+                    $sd = $res.Descriptor
+                    $alreadySet = $false
+                    foreach ($ace in $sd.DACL) {
+                        if ($ace.Trustee.SIDString -eq $userSid) {
+                            $alreadySet = $true
+                            $ace.AccessMask = $ace.AccessMask -bor 0x63
+                            break
+                        }
+                    }
+                    if (-not $alreadySet) {
+                        $trustee = ([wmiclass]"$ns`:__Trustee").CreateInstance()
+                        $trustee.Domain = $env:COMPUTERNAME
+                        $trustee.Name = $monitorUser
+                        $trustee.SIDString = $userSid
+
+                        $ace = ([wmiclass]"$ns`:__ACE").CreateInstance()
+                        $ace.AceFlags = 2 # CONTAINER_INHERIT
+                        $ace.AceType = 0  # ACCESS_ALLOWED
+                        $ace.AccessMask = 0x63
+                        $ace.Trustee = $trustee
+
+                        $sd.DACL += $ace
+                    }
+                    $sec.SetSecurityDescriptor($sd) | Out-Null
+                    Write-Host "    [OK] Izin WMI Read-Only diterapkan pada: $ns" -ForegroundColor Green
+                }
+            }
+        }
+        catch {
+            Write-Host "    [INFO] Catatan namespace ($ns): $($_)" -ForegroundColor Gray
+        }
+    }
+}
 
 # -------------------------------------------------------------------------------
 # 5. Konfigurasi Firewall
@@ -274,11 +351,13 @@ try {
     if (-not $existingRule) {
         New-NetFirewallRule -Name $ruleName -DisplayName "OpenSSH Server (Dashboard Port $targetPort)" -Description "Inbound port untuk Agentless Hardware Telemetry" -Direction Inbound -Protocol TCP -LocalPort $targetPort -Action Allow -Profile Any -ErrorAction SilentlyContinue | Out-Null
         Write-Host "    [OK] Firewall Rule '$ruleName' dibuat." -ForegroundColor Green
-    } else {
+    }
+    else {
         Set-NetFirewallRule -Name $ruleName -LocalPort $targetPort -Action Allow -Enabled True -ErrorAction SilentlyContinue | Out-Null
         Write-Host "    [OK] Firewall Rule '$ruleName' aktif." -ForegroundColor Green
     }
-} catch {
+}
+catch {
     & netsh advfirewall firewall add rule name="$ruleName" dir=in action=allow protocol=TCP localport=$targetPort *>$null
     Write-Host "    [OK] Firewall Rule port $targetPort dipastikan aktif via netsh." -ForegroundColor Green
 }
@@ -314,8 +393,9 @@ if (-not ($isRunning -and $portListening)) {
     Write-Host "  Log terakhir OpenSSH/Operational:" -ForegroundColor Cyan
     try {
         Get-WinEvent -LogName 'OpenSSH/Operational' -MaxEvents 5 -ErrorAction Stop |
-            ForEach-Object { Write-Host ("    [{0}] {1}" -f $_.TimeCreated, $_.Message) -ForegroundColor Gray }
-    } catch {
+        ForEach-Object { Write-Host ("    [{0}] {1}" -f $_.TimeCreated, $_.Message) -ForegroundColor Gray }
+    }
+    catch {
         Write-Host "    (Log OpenSSH/Operational tidak tersedia)" -ForegroundColor Gray
     }
     $portOwner = Get-NetTCPConnection -LocalPort $targetPort -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -343,13 +423,14 @@ try {
     
     # Ambil semua IPv4 valid lainnya (Wi-Fi, Ethernet, LAN)
     $allIPs = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | 
-        Where-Object { $_.InterfaceAlias -notmatch 'Loopback|vEthernet' -and $_.IPAddress -notmatch '^169\.254\.' }
+    Where-Object { $_.InterfaceAlias -notmatch 'Loopback|vEthernet' -and $_.IPAddress -notmatch '^169\.254\.' }
     foreach ($item in $allIPs) {
         if ($activeIPs -notcontains $item.IPAddress) {
             $activeIPs += $item.IPAddress
         }
     }
-} catch {}
+}
+catch {}
 
 $primaryDisplayIP = if ($activeIPs.Count -gt 0) { $activeIPs[0] } else { "<IP_KOMPUTER_INI>" }
 
@@ -363,7 +444,8 @@ if ($allIPs) {
         $marker = if ($a.IPAddress -eq $primaryDisplayIP) { " [Koneksi Aktif/Utama]" } else { "" }
         Write-Host "    - [$($a.InterfaceAlias)] : $($a.IPAddress)$marker" -ForegroundColor White
     }
-} else {
+}
+else {
     Write-Host "    - $primaryDisplayIP" -ForegroundColor White
 }
 Write-Host ""
