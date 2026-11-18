@@ -267,7 +267,8 @@ catch {}
 $readonlyGroups = @(
     "Performance Monitor Users", "Pengguna Monitor Performa",
     "Performance Log Users", "Pengguna Log Kinerja",
-    "Distributed COM Users", "Pengguna COM Terdistribusi"
+    "Distributed COM Users", "Pengguna COM Terdistribusi",
+    "Event Log Readers", "Pembaca Log Peristiwa"
 )
 foreach ($grp in $readonlyGroups) {
     try {
@@ -329,8 +330,16 @@ if ($userSid) {
 
                         $sd.DACL += $ace
                     }
-                    $sec.SetSecurityDescriptor($sd) | Out-Null
-                    Write-Host "    [OK] Izin WMI Read-Only diterapkan pada: $ns" -ForegroundColor Green
+                    try {
+                        $inParams = $sec.GetMethodParameters("SetSecurityDescriptor")
+                        $inParams["Descriptor"] = $sd
+                        $setRes = $sec.InvokeMethod("SetSecurityDescriptor", $inParams, $null)
+                        Write-Host "    [OK] Izin WMI Read-Only diterapkan pada: $ns" -ForegroundColor Green
+                    }
+                    catch {
+                        $sec.SetSecurityDescriptor($sd) | Out-Null
+                        Write-Host "    [OK] Izin WMI Read-Only diterapkan pada: $ns" -ForegroundColor Green
+                    }
                 }
             }
         }

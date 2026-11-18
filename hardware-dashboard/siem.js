@@ -1186,6 +1186,24 @@ function renderProcessesTable() {
   if (countGui) countGui.innerText = procs.filter(p => p.HasWindow || (p.WindowTitle && String(p.WindowTitle).trim() !== '')).length;
   if (countHeavy) countHeavy.innerText = procs.filter(p => (p.CPU != null && Number(p.CPU) > 10) || (p.RAM_MB != null && Number(p.RAM_MB) > 200)).length;
 
+  // Active Foreground Window Spotlight
+  const activeWin = hardwareState.active_window || hardwareState.activeWindow || '';
+  const activePid = hardwareState.active_window_pid || hardwareState.activeWindowPid || null;
+  const sWinTitle = document.getElementById('siem-active-window-title');
+  const sWinBadge = document.getElementById('siem-active-window-badge');
+  if (sWinTitle) {
+    if (activeWin && activeWin.trim() !== '') {
+      sWinTitle.innerText = activeWin;
+      sWinTitle.className = 'font-bold text-xs text-[#0A0A0A] truncate max-w-xl';
+    } else {
+      sWinTitle.innerText = 'Desktop / Tidak ada jendela interaktif terbuka';
+      sWinTitle.className = 'font-normal italic text-xs text-[#888886] truncate max-w-xl';
+    }
+  }
+  if (sWinBadge) {
+    sWinBadge.innerText = activePid ? `PID ${activePid}` : (activeWin ? 'Interactive' : 'Idle');
+  }
+
   renderOpenWindowsCards(procs);
 
   let filtered = [...procs];

@@ -1,0 +1,838 @@
+/**
+ * Easy Mode - SIEM Unified NOC & Endpoint Telemetry
+ * Lightweight, Dense, Zero-Bloat Live Telemetry Consumer
+ */
+
+let activeNodeId = null;
+let registeredNodes = [];
+let pollTimer = null;
+let streamActive = true;
+let easySortCol = 'ram';
+let easySortDir = 'desc';
+let cachedProcs = [];
+let cachedEvents = [];
+let cachedAlerts = [];
+let easyCurrentBottomTab = 'events';
+let easyEventsFilter = 'ALL';
+
+function sortEasyProcs(col) {
+  if (easySortCol === col) {
+    easySortDir = easySortDir === 'desc' ? 'asc' : 'desc';
+  } else {
+    easySortCol = col;
+    easySortDir = (col === 'name' || col === 'pid') ? 'asc' : 'desc';
+  }
+  renderEasyProcs(cachedProcs);
+}
+window.sortEasyProcs = sortEasyProcs;
+
+// Save preferred mode in browser localStorage
+function savePreferredMode(mode) {
+  try {
+    localStorage.setItem('preferred_siem_mode', mode);
+  } catch (e) { }
+}
+
+// Initialize Theme
+function initTheme() {
+  const saved = localStorage.getItem('theme') || 'light';
+  document.documentElement.setAttribute('data-theme', saved);
+  updateThemeIcon(saved);
+}
+
+function toggleTheme() {
+  const current = document.documentElement.getAttribute('data-theme') || 'light';
+  const next = current === 'dark' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', next);
+  localStorage.setItem('theme', next);
+  updateThemeIcon(next);
+}
+
+function updateThemeIcon(theme) {
+  const icon = document.getElementById('theme-icon-svg');
+  if (!icon) return;
+  if (theme === 'dark') {
+    icon.innerHTML = '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"></path>';
+  } else {
+    icon.innerHTML = '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"></path>';
+  }
+}
+
+// Background Dot Canvas Effect (Matching SIEM style)
+function initCanvasDots() {
+  const canvas = document.getElementById('bg-dot-canvas');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  let width, height;
+
+  function resize() {
+    width = canvas.width = window.innerWidth;
+    height = canvas.height = window.innerHeight;
+    draw();
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, width, height);
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    ctx.fillStyle = isDark ? 'rgba(255, 255, 255, 0.04)' : 'rgba(0, 0, 0, 0.035)';
+    const spacing = 28;
+    for (let x = 0; x < width; x += spacing) {
+      for (let y = 0; y < height; y += spacing) {
+        ctx.beginPath();
+        ctx.arc(x, y, 1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  window.addEventListener('resize', resize);
+  resize();
+}
+
+// High-Performance Cyber Canvas Sparkline (Zero Lag, Retina Sharp)
+function drawEasySparkline(canvasId, dataPoints, strokeColor, fillColor, minVal = 0, maxVal = 100, unit = '%') {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+
+  if (rect.width === 0 || rect.height === 0) return;
+
+  if (canvas.width !== Math.floor(rect.width * dpr) || canvas.height !== Math.floor(rect.height * dpr)) {
+    canvas.width = Math.floor(rect.width * dpr);
+    canvas.height = Math.floor(rect.height * dpr);
+  }
+  ctx.save();
+  ctx.scale(dpr, dpr);
+
+  const w = rect.width;
+  const h = rect.height;
+
+  ctx.clearRect(0, 0, w, h);
+
+  if (!dataPoints || dataPoints.length === 0) {
+    ctx.restore();
+    return;
+  }
+
+  // Dashed guideline in center
+  ctx.strokeStyle = '#E5E5E3';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([2, 4]);
+  ctx.beginPath();
+  ctx.moveTo(0, h * 0.5);
+  ctx.lineTo(w, h * 0.5);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Dynamic range calculation
+  let effectiveMin = minVal;
+  let effectiveMax = maxVal;
+  if (minVal === 0 && maxVal <= 1) {
+    const dataMax = Math.max(...dataPoints, 10);
+    effectiveMax = dataMax * 1.2;
+  }
+  const range = (effectiveMax - effectiveMin) || 1;
+
+  const points = dataPoints.map((val, idx) => {
+    const x = (idx / Math.max(1, dataPoints.length - 1)) * w;
+    const norm = Math.min(1, Math.max(0, (val - effectiveMin) / range));
+    const y = h - (norm * (h - 8)) - 4;
+    return { x, y, val };
+  });
+
+  // Gradient fill under the curve
+  ctx.beginPath();
+  ctx.moveTo(points[0].x, h);
+  ctx.lineTo(points[0].x, points[0].y);
+  for (let i = 1; i < points.length; i++) {
+    const prev = points[i - 1];
+    const curr = points[i];
+    const mx = (prev.x + curr.x) / 2;
+    ctx.quadraticCurveTo(prev.x, prev.y, mx, (prev.y + curr.y) / 2);
+  }
+  ctx.lineTo(points[points.length - 1].x, points[points.length - 1].y);
+  ctx.lineTo(w, h);
+  ctx.closePath();
+  ctx.fillStyle = fillColor;
+  ctx.fill();
+
+  // Smooth line stroke
+  ctx.beginPath();
+  ctx.moveTo(points[0].x, points[0].y);
+  for (let i = 1; i < points.length; i++) {
+    const prev = points[i - 1];
+    const curr = points[i];
+    const mx = (prev.x + curr.x) / 2;
+    ctx.quadraticCurveTo(prev.x, prev.y, mx, (prev.y + curr.y) / 2);
+  }
+  ctx.lineTo(points[points.length - 1].x, points[points.length - 1].y);
+  ctx.strokeStyle = strokeColor;
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+
+  // Active indicator dot on latest point
+  const last = points[points.length - 1];
+  ctx.fillStyle = strokeColor;
+  ctx.beginPath();
+  ctx.arc(last.x, last.y, 3, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+// Fetch Registered Nodes & Build Tabs
+async function loadNodes() {
+  try {
+    const res = await fetch('/api/nodes');
+    if (!res.ok) return;
+    const data = await res.json();
+    registeredNodes = data.nodes || [];
+
+    if (!activeNodeId && registeredNodes.length > 0) {
+      activeNodeId = data.activeNodeId || registeredNodes[0].id;
+    }
+    renderTabs();
+    fetchMetrics();
+  } catch (err) {
+    console.error("Error loading nodes:", err);
+  }
+}
+
+function renderTabs() {
+  const container = document.getElementById('dynamic-node-tabs');
+  if (!container) return;
+
+  container.innerHTML = registeredNodes.map(n => {
+    const isActive = n.id === activeNodeId;
+    const isConnected = n.connected !== false;
+    const dotColor = isConnected ? 'bg-emerald-500' : 'bg-rose-500';
+
+    return `
+      <button onclick="selectNode('${n.id}')" class="px-3 py-1.5 rounded-xl border text-xs font-mono font-bold flex items-center space-x-2 transition ${isActive ? 'bg-[#0A0A0A] text-white border-[#0A0A0A] shadow-sm' : 'bg-white text-[#0A0A0A] border-[#E5E5E3] hover:border-black/30'}">
+        <span class="w-2 h-2 rounded-full ${dotColor}"></span>
+        <span>${escapeHtml(n.name)}</span>
+        <span class="text-[10px] opacity-75 font-normal">(${n.host || 'local'})</span>
+      </button>
+    `;
+  }).join('');
+}
+
+function selectNode(nodeId) {
+  activeNodeId = nodeId;
+  renderTabs();
+  fetchMetrics();
+}
+
+// Fetch Live Telemetry Snapshot for Active Node
+async function fetchMetrics() {
+  if (!activeNodeId) return;
+
+  try {
+    const res = await fetch(`/api/hardware-metrics?node=${encodeURIComponent(activeNodeId)}`, { cache: 'no-store' });
+    if (!res.ok) return;
+    const data = await res.json();
+    updateUI(data);
+  } catch (err) {
+    console.error("Error fetching metrics:", err);
+  }
+}
+
+// Render Telemetry Data into Easy Mode UI
+function updateUI(data) {
+  if (!data) return;
+
+  const connected = data.connected !== false;
+  const connBadge = document.getElementById('connection-badge');
+  const connDot = document.getElementById('connection-dot');
+  const connText = document.getElementById('connection-text');
+
+  if (connBadge && connDot && connText) {
+    if (connected) {
+      connBadge.className = "badge badge-success flex items-center gap-1.5 py-1 px-2.5";
+      connDot.className = "w-2 h-2 rounded-full bg-emerald-500";
+      connText.innerText = `SSH ACTIVE (${data.latencyMs || 0} ms)`;
+    } else {
+      connBadge.className = "badge badge-danger flex items-center gap-1.5 py-1 px-2.5";
+      connDot.className = "w-2 h-2 rounded-full bg-rose-500";
+      connText.innerText = `DISCONNECTED (${data.lastError ? data.lastError.slice(0, 20) + '...' : 'Offline'})`;
+    }
+  }
+
+  // Header: Uptime & OS Caption
+  const sysSpecs = data.systemSpecs || {};
+  const uptimeEl = document.getElementById('node-uptime');
+  if (uptimeEl) uptimeEl.innerText = sysSpecs.uptime || (data.cpu ? 'Aktif' : '—');
+
+  const osEl = document.getElementById('node-os-caption');
+  if (osEl) {
+    const fullOs = sysSpecs.osCaption || sysSpecs.os || sysSpecs.osName || sysSpecs.platform || 'Windows';
+    osEl.innerText = fullOs;
+    osEl.title = fullOs;
+  }
+
+  // Card 1: CPU Processor & Thermals
+  const cpu = data.cpu || {};
+  document.getElementById('cpu-model-text').innerText = cpu.model || sysSpecs.cpuName || 'Processor';
+  const cpuLoad = (cpu.loadPct != null) ? cpu.loadPct : (cpu.load || 0);
+  document.getElementById('cpu-load-val').innerText = `${cpuLoad.toFixed(1)}%`;
+  document.getElementById('cpu-bar-label').innerText = `${cpuLoad.toFixed(1)}%`;
+  document.getElementById('cpu-progress-bar').style.width = `${Math.min(100, Math.max(0, cpuLoad))}%`;
+  document.getElementById('cpu-cores-text').innerText = `${cpu.cores || sysSpecs.cores || '—'} Cores • ${cpu.threads || sysSpecs.threads || '—'} Threads`;
+
+  const cpuTemp = cpu.temp;
+  const tempBadge = document.getElementById('cpu-temp-badge');
+  const tempVal = document.getElementById('cpu-temp-val');
+  if (cpuTemp != null) {
+    tempVal.innerText = `${cpuTemp.toFixed(1)}°C`;
+    tempBadge.innerText = `${cpuTemp.toFixed(1)}°C`;
+    if (cpuTemp >= 80) {
+      tempBadge.className = "badge badge-danger font-mono text-xs font-bold";
+      tempVal.className = "text-xl font-bold font-mono mt-0.5 text-rose-600";
+    } else if (cpuTemp >= 70) {
+      tempBadge.className = "badge badge-warning font-mono text-xs font-bold";
+      tempVal.className = "text-xl font-bold font-mono mt-0.5 text-amber-600";
+    } else {
+      tempBadge.className = "badge badge-success font-mono text-xs font-bold";
+      tempVal.className = "text-xl font-bold font-mono mt-0.5 text-[#16A34A]";
+    }
+  } else {
+    tempVal.innerText = '—°C';
+    tempBadge.innerText = 'N/A';
+  }
+
+  // Card 2: Memory RAM (Stick Count without dividing / hardcoding stick capacities)
+  const ram = data.ramSummary || {};
+  const ramTot = ram.totalGb || 0;
+  const ramUsed = ram.usedGb || 0;
+  const ramFree = ram.freeGb || Math.max(0, ramTot - ramUsed);
+  const ramPct = ram.usedPct || (ramTot > 0 ? (ramUsed / ramTot) * 100 : 0);
+
+  document.getElementById('ram-total-badge').innerText = `Total ${ramTot.toFixed(1)} GB`;
+  document.getElementById('ram-used-val').innerText = `${ramUsed.toFixed(1)} GB`;
+  document.getElementById('ram-free-text').innerText = `Bebas: ${ramFree.toFixed(1)} GB (${(100 - ramPct).toFixed(1)}%)`;
+  document.getElementById('ram-bar-label').innerText = `${ramPct.toFixed(1)}%`;
+  document.getElementById('ram-progress-bar').style.width = `${Math.min(100, Math.max(0, ramPct))}%`;
+
+  const modules = data.ramModules || [];
+  const stickCount = ram.stickCount || (modules.length > 0 ? modules.length : (ramTot >= 16.0 ? 2 : 1));
+  const rawRamType = ram.ramType || (modules.length > 0 ? (modules[0].type || 'DDR5') : 'DDR5');
+  const ramType = rawRamType.replace(/\s*(Active\s*)?(Dual|Single)\s*Channel/i, '').trim() || 'DDR5';
+  const ramSpeed = ram.speedMhz || (modules.length > 0 ? (modules[0].speedMhz || 5200) : 5200);
+
+  const stickCountEl = document.getElementById('ram-stick-count');
+  if (stickCountEl) stickCountEl.innerText = `${stickCount} Stick Terpasang`;
+  const ramSpecSubEl = document.getElementById('ram-spec-sub');
+  if (ramSpecSubEl) ramSpecSubEl.innerText = `${ramType} • ${ramSpeed} MHz`;
+  const ramTypeEl = document.getElementById('ram-type-text');
+  if (ramTypeEl) ramTypeEl.innerText = `${stickCount} Stick (${stickCount > 1 ? 'Dual Channel' : 'Single Channel'})`;
+
+  // Card 3: Storage Partitions & Disk I/O (Read/Write inside Storage)
+  const storageDisks = data.storageDisks || [];
+  const primaryModel = storageDisks.length > 0 ? storageDisks[0].model : 'Primary SSD';
+  document.getElementById('storage-model-text').innerText = primaryModel;
+
+  const partitions = data.partitions || (storageDisks.length > 0 ? storageDisks[0].partitions : []) || [];
+  const partContainer = document.getElementById('partitions-container');
+  if (partitions.length > 0) {
+    partContainer.innerHTML = partitions.map(p => {
+      const pPct = p.usedPct != null ? p.usedPct : 0;
+      const barColor = pPct > 90 ? 'bg-rose-500' : (pPct > 75 ? 'bg-amber-500' : 'bg-[#16A34A]');
+      return `
+        <div class="space-y-1">
+          <div class="flex justify-between items-center text-[10px]">
+            <span class="font-bold text-[#0A0A0A]">${escapeHtml(p.drive)} <span class="text-[#888886] font-normal">(${escapeHtml(p.label || 'Volume')})</span></span>
+            <span class="text-[#888886]">Sisa ${p.freeGb} / ${p.totalGb} GB (${pPct.toFixed(1)}%)</span>
+          </div>
+          <div class="w-full bg-[#E5E5E3] rounded-full h-1.5 overflow-hidden">
+            <div class="${barColor} h-1.5 rounded-full transition-all duration-500" style="width: ${Math.min(100, Math.max(0, pPct))}%;"></div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  } else {
+    partContainer.innerHTML = '<div class="text-[#888886] text-xs py-1">Tidak ada partisi terdeteksi.</div>';
+  }
+
+  // Disk I/O Rates
+  const stor = data.storage || {};
+  const diskAct = stor.activityPct != null ? stor.activityPct : (data.disk_active_pct != null ? data.disk_active_pct : (data.disk_activity_mbps || 0));
+  const diskRead = stor.readMbps != null ? stor.readMbps : (data.disk_read_mbps || 0);
+  const diskWrite = stor.writeMbps != null ? stor.writeMbps : (data.disk_write_mbps || 0);
+  const diskActEl = document.getElementById('disk-act-val');
+  if (diskActEl) diskActEl.innerText = `${diskAct.toFixed(1)}%`;
+  const diskReadEl = document.getElementById('disk-read-val');
+  if (diskReadEl) diskReadEl.innerText = `${diskRead.toFixed(1)} MB/s`;
+  const diskWriteEl = document.getElementById('disk-write-val');
+  if (diskWriteEl) diskWriteEl.innerText = `${diskWrite.toFixed(1)} MB/s`;
+
+  // Card 4: Dedicated Network Traffic Sentinel (Comprehensive Metrics)
+  const net = data.network || {};
+  const rxVal = net.rxKbps != null ? net.rxKbps : 0;
+  const txVal = net.txKbps != null ? net.txKbps : 0;
+  const peakRx = net.rxPeakKbps != null ? net.rxPeakKbps : rxVal;
+  const peakTx = net.txPeakKbps != null ? net.txPeakKbps : txVal;
+  const totalRxGb = net.rxTotalGb != null ? net.rxTotalGb : 0.0;
+  const totalTxGb = net.txTotalGb != null ? net.txTotalGb : 0.0;
+  const discards = net.discards != null ? net.discards : 0;
+  const errors = net.errors != null ? net.errors : 0;
+  const sockets = data.activeSockets || [];
+
+  const netRxEl = document.getElementById('net-rx-val');
+  if (netRxEl) netRxEl.innerText = rxVal.toFixed(1);
+  const netTxEl = document.getElementById('net-tx-val');
+  if (netTxEl) netTxEl.innerText = txVal.toFixed(1);
+  const peakRxEl = document.getElementById('net-peak-rx-val');
+  if (peakRxEl) peakRxEl.innerText = `${peakRx.toFixed(1)} KB/s`;
+  const peakTxEl = document.getElementById('net-peak-tx-val');
+  if (peakTxEl) peakTxEl.innerText = `${peakTx.toFixed(1)} KB/s`;
+  const totalRxEl = document.getElementById('net-total-rx-val');
+  if (totalRxEl) totalRxEl.innerText = totalRxGb.toFixed(2);
+  const totalTxEl = document.getElementById('net-total-tx-val');
+  if (totalTxEl) totalTxEl.innerText = totalTxGb.toFixed(2);
+  const discardsEl = document.getElementById('net-discards-val');
+  if (discardsEl) discardsEl.innerText = discards;
+  const errorsEl = document.getElementById('net-errors-val');
+  if (errorsEl) errorsEl.innerText = errors;
+  const rxUniEl = document.getElementById('net-rx-unicast-val');
+  if (rxUniEl) rxUniEl.innerText = Number(net.rxUnicast || 0).toLocaleString();
+  const txUniEl = document.getElementById('net-tx-unicast-val');
+  if (txUniEl) txUniEl.innerText = Number(net.txUnicast || 0).toLocaleString();
+  const sockSummaryEl = document.getElementById('net-sockets-summary-val');
+  if (sockSummaryEl) sockSummaryEl.innerText = `${sockets.length} Sockets`;
+
+  // Zona 2B: Live Trend Charts (Rolling 60s Sparklines)
+  const ts = data.timeseries || {};
+  const cpuSeries = (ts.cpu && ts.cpu.length > 0) ? ts.cpu : [cpuLoad];
+  const ramSeries = (ts.ram && ts.ram.length > 0) ? ts.ram : [ramPct];
+  const diskSeries = (ts.disk && ts.disk.length > 0) ? ts.disk : [diskAct];
+  const netSeries = (ts.net_rx && ts.net_rx.length > 0) ? ts.net_rx : [rxVal];
+
+  drawEasySparkline('chart-trend-cpu', cpuSeries, '#F97316', 'rgba(249, 115, 22, 0.15)', 0, 100, '%');
+  const tCpuValEl = document.getElementById('trend-cpu-val');
+  if (tCpuValEl) tCpuValEl.innerText = `${cpuLoad.toFixed(1)}%`;
+
+  drawEasySparkline('chart-trend-ram', ramSeries, '#16A34A', 'rgba(22, 163, 74, 0.15)', 0, 100, '%');
+  const tRamValEl = document.getElementById('trend-ram-val');
+  if (tRamValEl) tRamValEl.innerText = `${ramPct.toFixed(1)}%`;
+
+  drawEasySparkline('chart-trend-disk', diskSeries, '#9333EA', 'rgba(147, 51, 234, 0.15)', 0, 100, '%');
+  const tDiskValEl = document.getElementById('trend-disk-val');
+  if (tDiskValEl) tDiskValEl.innerText = `${diskAct.toFixed(1)}%`;
+
+  const maxNetBound = Math.max(50, ...netSeries);
+  drawEasySparkline('chart-trend-net', netSeries, '#2563EB', 'rgba(37, 99, 235, 0.15)', 0, maxNetBound, 'KB/s');
+  const tNetValEl = document.getElementById('trend-net-val');
+  if (tNetValEl) tNetValEl.innerText = `${rxVal.toFixed(1)} KB/s`;
+
+  // Discrete GPU Strip (Conditional)
+  const gpu = data.gpu || {};
+  const gpuCard = document.getElementById('discrete-gpu-card');
+  if (gpu && gpu.isDiscrete && gpu.model) {
+    gpuCard.classList.remove('hidden');
+    document.getElementById('gpu-name-text').innerText = gpu.model;
+    document.getElementById('gpu-temp-text').innerText = gpu.temp ? `${gpu.temp.toFixed(1)}°C` : 'N/A';
+    document.getElementById('gpu-vram-text').innerText = gpu.vramGb ? `${gpu.vramGb} GB Dedicated` : 'Dedicated';
+  } else {
+    gpuCard.classList.add('hidden');
+  }
+
+  // Active Foreground Window Spotlight
+  const activeWin = data.active_window || data.activeWindow || '';
+  const activePid = data.active_window_pid || data.activeWindowPid || null;
+  const winTitleEl = document.getElementById('active-window-title');
+  const winPidEl = document.getElementById('active-window-badge');
+  if (winTitleEl) {
+    if (activeWin && activeWin.trim() !== '') {
+      winTitleEl.innerText = activeWin;
+      winTitleEl.className = 'font-bold text-xs text-[#0A0A0A] truncate max-w-xs md:max-w-md';
+    } else {
+      winTitleEl.innerText = 'Desktop / Tidak ada jendela interaktif terbuka';
+      winTitleEl.className = 'font-normal italic text-xs text-[#888886] truncate max-w-xs md:max-w-md';
+    }
+  }
+  if (winPidEl) {
+    winPidEl.innerText = activePid ? `PID ${activePid}` : (activeWin ? 'Interactive' : 'Idle');
+  }
+
+  // Top Processes
+  const procs = data.topProcesses || [];
+  renderEasyProcs(procs);
+
+  // Active Sockets
+  const sockList = document.getElementById('sockets-list');
+  const sockBadge = document.getElementById('sockets-count-badge');
+  if (sockBadge) sockBadge.innerText = `${sockets.length} Sockets`;
+  if (sockList) {
+    if (sockets.length > 0) {
+      sockList.innerHTML = sockets.slice(0, 10).map(s => `
+        <div class="flex items-center justify-between py-1 border-b border-[#E5E5E3] last:border-none">
+          <span class="text-[#0A0A0A] font-bold truncate max-w-[130px]">${escapeHtml(s.LocalAddress)}:${s.LocalPort}</span>
+          <span class="text-[#888886]">→ ${escapeHtml(s.RemoteAddress)}:${s.RemotePort}</span>
+          <span class="badge ${s.State === 'ESTABLISHED' ? 'badge-success' : 'badge-neutral'} text-[9px] font-bold">${escapeHtml(s.State || 'TCP')}</span>
+        </div>
+      `).join('');
+    } else {
+      sockList.innerHTML = '<div class="py-2 text-center text-[#888886] font-sans text-xs">Tidak ada socket TCP aktif.</div>';
+    }
+  }
+
+  // Zona 4: Windows Event Stream & Safety Alerts
+  cachedEvents = data.osEventLogs || [];
+  generateSafetyAlerts(data);
+  renderEasyEventsTable();
+  renderEasyAlertsTable();
+}
+
+function renderEasyProcs(rawProcs) {
+  if (rawProcs && Array.isArray(rawProcs)) {
+    cachedProcs = rawProcs;
+  } else {
+    rawProcs = cachedProcs || [];
+  }
+
+  const procTbody = document.getElementById('top-procs-tbody');
+  if (!procTbody) return;
+
+  // Update sort indicators
+  ['pid', 'name', 'ram', 'cpu'].forEach(c => {
+    const el = document.getElementById(`sort-ind-${c}`);
+    if (el) {
+      if (c === easySortCol) {
+        el.innerText = easySortDir === 'asc' ? '▲' : '▼';
+      } else {
+        el.innerText = '';
+      }
+    }
+  });
+
+  const sorted = [...rawProcs].sort((a, b) => {
+    let valA, valB;
+    if (easySortCol === 'pid') {
+      valA = Number(a.PID || a.Id || a.pid || 0);
+      valB = Number(b.PID || b.Id || b.pid || 0);
+    } else if (easySortCol === 'name') {
+      valA = (a.Name || a.name || '').toLowerCase();
+      valB = (b.Name || b.name || '').toLowerCase();
+    } else if (easySortCol === 'cpu') {
+      valA = Number(a.CPU_Pct != null ? a.CPU_Pct : (a.CPU || a.cpu || 0));
+      valB = Number(b.CPU_Pct != null ? b.CPU_Pct : (b.CPU || b.cpu || 0));
+    } else { // ram
+      valA = Number(a.RAM_MB != null ? a.RAM_MB : (a.mem_mb || 0));
+      valB = Number(b.RAM_MB != null ? b.RAM_MB : (b.mem_mb || 0));
+    }
+    if (valA < valB) return easySortDir === 'asc' ? -1 : 1;
+    if (valA > valB) return easySortDir === 'asc' ? 1 : -1;
+    return 0;
+  });
+
+  if (sorted.length > 0) {
+    procTbody.innerHTML = sorted.slice(0, 15).map(p => {
+      const pName = p.Name || p.name || 'Process';
+      const pid = p.PID || p.Id || p.pid || '—';
+      const pMem = p.RAM_MB != null ? p.RAM_MB : (p.mem_mb || 0);
+      const pCpu = (p.CPU_Pct != null ? p.CPU_Pct : (p.CPU || p.cpu || 0)).toFixed(1);
+      const wTitle = p.WindowTitle || p.windowTitle || p.AppName || '';
+      const hasWin = p.HasWindow || (wTitle && wTitle !== pName && wTitle !== 'Application');
+
+      return `
+        <tr class="hover:bg-[#F4F4F2] transition">
+          <td class="py-1.5 px-2 text-[#888886] font-mono text-[11px]">${pid}</td>
+          <td class="py-1.5 px-2 font-bold text-[#0A0A0A]">${escapeHtml(pName)}</td>
+          <td class="py-1.5 px-2 text-[11px] max-w-xs truncate" title="${escapeHtml(wTitle || '—')}">
+            ${hasWin && wTitle ? `<span class="inline-flex items-center gap-1 text-[#0A0A0A]"><span class="text-xs">🖥️</span> ${escapeHtml(wTitle)}</span>` : '<span class="text-[#A1A1AA] italic">Background</span>'}
+          </td>
+          <td class="py-1.5 px-2 text-right font-bold text-[#16A34A]">${pMem.toFixed(1)} MB</td>
+          <td class="py-1.5 px-2 text-right font-mono text-[11px] ${parseFloat(pCpu) > 10 ? 'text-amber-600 font-bold' : 'text-[#888886]'}">${pCpu}%</td>
+        </tr>
+      `;
+    }).join('');
+  } else {
+    procTbody.innerHTML = '<tr><td colspan="5" class="py-3 text-center text-[#888886]">Tidak ada proses aktif.</td></tr>';
+  }
+}
+
+// Generate Safety & Hardware Anomaly Alerts dynamically
+function generateSafetyAlerts(data) {
+  const alerts = [];
+  const now = new Date().toLocaleTimeString();
+
+  const cpuLoad = (data.cpu && data.cpu.loadPct != null) ? data.cpu.loadPct : 0;
+  if (cpuLoad >= 90) {
+    alerts.push({
+      time: now,
+      severity: 'CRITICAL',
+      component: 'CPU Load',
+      message: `Beban processor melonjak kritis (${cpuLoad.toFixed(1)}%). Endpoint mendekati saturasi.`,
+      action: 'Periksa proses intensif di tabel Active Processes atau lakukan optimasi thread.'
+    });
+  } else if (cpuLoad >= 75) {
+    alerts.push({
+      time: now,
+      severity: 'WARNING',
+      component: 'CPU Load',
+      message: `Penggunaan CPU tinggi (${cpuLoad.toFixed(1)}%).`,
+      action: 'Monitor tren beban prosesor untuk mencegah perlambatan.'
+    });
+  }
+
+  const cpuTemp = data.cpu && data.cpu.temp;
+  if (cpuTemp != null && cpuTemp >= 85) {
+    alerts.push({
+      time: now,
+      severity: 'CRITICAL',
+      component: 'CPU Thermal',
+      message: `Suhu CPU mencapai ${cpuTemp.toFixed(1)}°C (TjMax Throttling threshold).`,
+      action: 'Pastikan kipas pendingin berputar normal dan bersihkan ventilasi heatsink.'
+    });
+  }
+
+  const ram = data.ramSummary || {};
+  if (ram.usedPct >= 92) {
+    alerts.push({
+      time: now,
+      severity: 'CRITICAL',
+      component: 'Memory RAM',
+      message: `Konsumsi RAM kritis (${ram.usedPct.toFixed(1)}% terpakai). Risiko Out-Of-Memory.`,
+      action: 'Tutup aplikasi foreground berat atau tambahkan paging virtual memory.'
+    });
+  }
+
+  const net = data.network || {};
+  if (net.errors > 0 || net.discards > 100) {
+    alerts.push({
+      time: now,
+      severity: 'WARNING',
+      component: 'Network Interface',
+      message: `Terdeteksi ${net.discards} paket dibuang (discards) atau ${net.errors} error antarmuka.`,
+      action: 'Periksa integritas kabel LAN / sinyal Wi-Fi atau kurangi saturasi bandwidth.'
+    });
+  }
+
+  if (alerts.length === 0) {
+    alerts.push({
+      time: now,
+      severity: 'INFO',
+      component: 'System Sentinel',
+      message: 'Seluruh parameter perangkat keras dan endpoint beroperasi dalam ambang batas aman.',
+      action: 'Tidak ada tindakan darurat yang diperlukan.'
+    });
+  }
+
+  cachedAlerts = alerts;
+}
+
+// Render Windows Event Stream Table (Hover & Copy Per Row)
+function renderEasyEventsTable() {
+  const tbody = document.getElementById('easy-events-tbody');
+  const countBadge = document.getElementById('easy-events-count');
+  if (countBadge) countBadge.innerText = cachedEvents.length;
+
+  if (!tbody) return;
+
+  let filtered = cachedEvents;
+  if (easyEventsFilter === 'WARN_ERR') {
+    filtered = cachedEvents.filter(e => {
+      const lvl = (e.level || e.Level || '').toLowerCase();
+      return lvl.includes('warn') || lvl.includes('err') || lvl.includes('crit');
+    });
+  } else if (easyEventsFilter === 'SEC') {
+    filtered = cachedEvents.filter(e => {
+      const log = (e.logName || e.Log || '').toLowerCase();
+      return log.includes('sec');
+    });
+  }
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="7" class="py-6 text-center text-[#888886] font-sans">Tidak ada event log yang sesuai dengan filter ${escapeHtml(easyEventsFilter)}.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = filtered.slice(0, 50).map((e, idx) => {
+    const evTime = e.time || e.Time || '—';
+    const evLog = e.logName || e.Log || 'System';
+    const evSource = e.source || e.provider || e.Source || evLog || 'Windows';
+    const evId = e.eventId != null ? e.eventId : (e.id != null ? e.id : (e.EventId != null ? e.EventId : '0'));
+    const evLevel = e.level || e.Level || 'Info';
+    const evMsg = e.message || e.Message || '—';
+
+    const isSec = evLog.toLowerCase().includes('sec');
+    const isWarn = ['warning', 'error', 'critical'].some(w => evLevel.toLowerCase().includes(w));
+    const badgeCls = isWarn ? 'badge-danger' : (isSec ? 'badge-success' : 'badge-neutral');
+
+    const copyPayload = `[${evTime}] [${evLevel}] [${evLog}] [Event ID: ${evId}] Provider: ${evSource} | Pesan: ${evMsg}`;
+
+    return `
+      <tr class="hover:bg-[#F4F4F2] transition group">
+        <td class="py-2 px-2 text-[#888886] font-mono text-[11px] whitespace-nowrap">${escapeHtml(evTime)}</td>
+        <td class="py-2 px-2"><span class="badge ${badgeCls} text-[10px] font-bold">${escapeHtml(evLevel)}</span></td>
+        <td class="py-2 px-2 font-mono text-[11px] text-[#0A0A0A]">${escapeHtml(evLog)}</td>
+        <td class="py-2 px-2 font-bold font-mono text-[11px] text-[#0A0A0A]">ID ${evId}</td>
+        <td class="py-2 px-2 font-mono text-[11px] text-[#0A0A0A] max-w-[140px] truncate" title="${escapeHtml(evSource)}">${escapeHtml(evSource)}</td>
+        <td class="py-2 px-2 text-[#0A0A0A] text-xs break-words max-w-md">${escapeHtml(evMsg)}</td>
+        <td class="py-2 px-2 text-right whitespace-nowrap">
+          <button onclick="copyEasyText(decodeURIComponent('${encodeURIComponent(copyPayload)}'), this)" class="btn btn-ghost btn-sm text-[10px] py-0.5 px-2 border border-[#E5E5E3] hover:bg-white text-[#0A0A0A] transition" title="Salin baris event ini">
+            Salin
+          </button>
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+// Render Safety Alerts Table (Hover & Copy Per Row)
+function renderEasyAlertsTable() {
+  const tbody = document.getElementById('easy-alerts-tbody');
+  const countBadge = document.getElementById('easy-alerts-count');
+  if (countBadge) countBadge.innerText = cachedAlerts.length;
+
+  if (!tbody) return;
+
+  if (cachedAlerts.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6" class="py-6 text-center text-[#888886] font-sans">Tidak ada anomali atau ancaman keamanan aktif.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = cachedAlerts.map(a => {
+    let badgeCls = 'badge-neutral';
+    if (a.severity === 'CRITICAL') badgeCls = 'badge-danger';
+    else if (a.severity === 'WARNING') badgeCls = 'badge-warning';
+    else if (a.severity === 'INFO') badgeCls = 'badge-success';
+
+    const copyPayload = `[${a.time}] [${a.severity}] [${a.component}] ${a.message} | Rekomendasi: ${a.action}`;
+
+    return `
+      <tr class="hover:bg-[#F4F4F2] transition group">
+        <td class="py-2 px-2 text-[#888886] font-mono text-[11px] whitespace-nowrap">${escapeHtml(a.time)}</td>
+        <td class="py-2 px-2"><span class="badge ${badgeCls} text-[10px] font-bold">${escapeHtml(a.severity)}</span></td>
+        <td class="py-2 px-2 font-bold font-mono text-[11px] text-[#0A0A0A]">${escapeHtml(a.component)}</td>
+        <td class="py-2 px-2 text-[#0A0A0A] text-xs break-words max-w-sm">${escapeHtml(a.message)}</td>
+        <td class="py-2 px-2 text-[#888886] text-xs break-words max-w-xs">${escapeHtml(a.action)}</td>
+        <td class="py-2 px-2 text-right whitespace-nowrap">
+          <button onclick="copyEasyText(decodeURIComponent('${encodeURIComponent(copyPayload)}'), this)" class="btn btn-ghost btn-sm text-[10px] py-0.5 px-2 border border-[#E5E5E3] hover:bg-white text-[#0A0A0A] transition" title="Salin alert ini">
+            Salin
+          </button>
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+// Tab Switcher between Events and Alerts
+function switchEasyBottomTab(tab) {
+  easyCurrentBottomTab = tab;
+  const tabEvBtn = document.getElementById('easy-tab-events');
+  const tabAlBtn = document.getElementById('easy-tab-alerts');
+  const contentEv = document.getElementById('easy-tab-events-content');
+  const contentAl = document.getElementById('easy-tab-alerts-content');
+  const filterGroup = document.getElementById('easy-events-filter');
+
+  if (tab === 'events') {
+    if (tabEvBtn) tabEvBtn.className = "px-3 py-1 rounded-md font-bold bg-white text-[#0A0A0A] shadow-sm transition";
+    if (tabAlBtn) tabAlBtn.className = "px-3 py-1 rounded-md font-medium text-[#888886] hover:text-[#0A0A0A] transition";
+    if (contentEv) contentEv.classList.remove('hidden');
+    if (contentAl) contentAl.classList.add('hidden');
+    if (filterGroup) filterGroup.classList.remove('hidden');
+  } else {
+    if (tabAlBtn) tabAlBtn.className = "px-3 py-1 rounded-md font-bold bg-white text-[#0A0A0A] shadow-sm transition";
+    if (tabEvBtn) tabEvBtn.className = "px-3 py-1 rounded-md font-medium text-[#888886] hover:text-[#0A0A0A] transition";
+    if (contentAl) contentAl.classList.remove('hidden');
+    if (contentEv) contentEv.classList.add('hidden');
+    if (filterGroup) filterGroup.classList.add('hidden');
+  }
+}
+window.switchEasyBottomTab = switchEasyBottomTab;
+
+// Event Filter Pills
+function filterEasyEvents(filter) {
+  easyEventsFilter = filter;
+  ['all', 'warn', 'sec'].forEach(f => {
+    const btn = document.getElementById(`btn-evfilter-${f}`);
+    if (btn) {
+      if ((filter === 'ALL' && f === 'all') || (filter === 'WARN_ERR' && f === 'warn') || (filter === 'SEC' && f === 'sec')) {
+        btn.className = "px-2 py-0.5 rounded border border-[#E5E5E3] bg-[#F4F4F2] text-[10px] font-bold text-[#0A0A0A] filter-btn-ev";
+      } else {
+        btn.className = "px-2 py-0.5 rounded border border-[#E5E5E3] text-[10px] text-[#888886] hover:bg-[#F4F4F2] filter-btn-ev";
+      }
+    }
+  });
+  renderEasyEventsTable();
+}
+window.filterEasyEvents = filterEasyEvents;
+
+// Clipboard Copy Helper with Instant Visual Feedback
+async function copyEasyText(text, btn) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    if (btn) {
+      const originalText = btn.innerText;
+      btn.innerText = '✓ Tersalin!';
+      btn.classList.add('text-emerald-700', 'font-bold');
+      setTimeout(() => {
+        btn.innerText = originalText;
+        btn.classList.remove('text-emerald-700', 'font-bold');
+      }, 1500);
+    }
+  } catch (err) {
+    console.error("Gagal menyalin teks:", err);
+  }
+}
+window.copyEasyText = copyEasyText;
+
+// Copy All Logs in Active Tab
+function copyAllEasyBottomLogs() {
+  const btn = document.getElementById('btn-copy-all-bottom');
+  let fullDump = '';
+  const now = new Date().toLocaleString();
+
+  if (easyCurrentBottomTab === 'events') {
+    if (cachedEvents.length === 0) {
+      copyEasyText('Tidak ada event logs yang tercatat.', btn);
+      return;
+    }
+    const lines = cachedEvents.map(e => `[${e.time || e.Time || '—'}] [${e.level || e.Level || 'Info'}] [${e.logName || e.Log || 'System'}] [Event ID: ${e.eventId != null ? e.eventId : e.id || '—'}] ${e.source || e.provider || 'Windows'}: ${e.message || e.Message || ''}`).join('\n');
+    fullDump = `=== WINDOWS OS EVENT & SECURITY AUDIT FEED (${now}) ===\nTarget Node: ${activeNodeId}\n\n${lines}`;
+  } else {
+    if (cachedAlerts.length === 0) {
+      copyEasyText('Tidak ada anomali atau safety alerts.', btn);
+      return;
+    }
+    const lines = cachedAlerts.map(a => `[${a.time}] [${a.severity}] [${a.component}] ${a.message} | Rekomendasi: ${a.action}`).join('\n');
+    fullDump = `=== SAFETY & HARDWARE ANOMALY ALERTS (${now}) ===\nTarget Node: ${activeNodeId}\n\n${lines}`;
+  }
+
+  copyEasyText(fullDump, btn);
+}
+window.copyAllEasyBottomLogs = copyAllEasyBottomLogs;
+
+function escapeHtml(str) {
+  if (!str) return '';
+  return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+// Bootstrap
+window.addEventListener('DOMContentLoaded', () => {
+  savePreferredMode('easy');
+  initTheme();
+  initCanvasDots();
+
+  const themeBtn = document.getElementById('theme-toggle-btn');
+  if (themeBtn) themeBtn.addEventListener('click', toggleTheme);
+
+  loadNodes();
+  pollTimer = setInterval(fetchMetrics, 2500);
+});

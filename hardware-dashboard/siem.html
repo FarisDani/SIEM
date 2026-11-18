@@ -129,7 +129,14 @@
             </span>
             <span id="theme-text">Dark</span>
           </button>
-          <a href="index.html" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm flex items-center gap-1.5" title="Buka Mode Hybrid Hardware NOC di tab baru">
+          <!-- Mode Switcher: Easy Mode Toggle -->
+          <a href="easy.html" class="btn btn-black btn-sm flex items-center gap-1.5 font-mono shadow-sm" title="Beralih ke Easy Mode (UI Ringkas & Padat)">
+            <svg class="w-3.5 h-3.5 text-amber-400" fill="currentColor" viewBox="0 0 20 20">
+              <path fill-rule="evenodd" d="M11.3 1.046A1 1 0 0112 2v5h4a1 1 0 01.82 1.573l-7 10A1 1 0 018 18v-5H4a1 1 0 01-.82-1.573l7-10a1 1 0 011.12-.38z" clip-rule="evenodd"></path>
+            </svg>
+            <span>Easy Mode</span>
+          </a>
+          <a href="hardware.html" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm flex items-center gap-1 text-[11px] text-[#888886] hover:text-[#0A0A0A]" title="Buka Mode Hardware Telemetry Legacy (Overclocking & Raw Sensors)">
             <span>Hardware NOC ↗</span>
           </a>
         </div>
@@ -671,6 +678,18 @@
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
             </svg>
             <button id="proc-search-clear-btn" class="hidden absolute right-2.5 top-1/2 -translate-y-1/2 text-[#888886] hover:text-[#0A0A0A] text-base leading-none">&times;</button>
+          </div>
+
+          <!-- ACTIVE FOREGROUND WINDOW SPOTLIGHT BANNER -->
+          <div class="p-3 rounded-lg border border-[#E5E5E3] bg-[#F8F9FA] flex items-center justify-between gap-3 text-xs">
+            <div class="flex items-center space-x-2.5 min-w-0">
+              <span class="text-base select-none">🎯</span>
+              <div class="min-w-0">
+                <div class="text-[9px] uppercase font-bold text-[#888886] font-mono tracking-wider">Active Foreground Window (Endpoint Interactive Focus)</div>
+                <div id="siem-active-window-title" class="font-bold text-xs text-[#0A0A0A] truncate max-w-xl">Memeriksa jendela aktif...</div>
+              </div>
+            </div>
+            <span id="siem-active-window-badge" class="font-mono text-[10px] px-2.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-semibold shrink-0">PID —</span>
           </div>
 
           <!-- PROCESS FILTER & SORTING CONTROLS -->
