@@ -423,30 +423,37 @@ try {
 } catch {}
 
 $activeSockets = @()
+$establishedSockets = @()
+$listeningSockets = @()
 try {
     $nsLines = netstat -ano -p tcp 2>$null
     if ($nsLines) {
         foreach ($line in $nsLines) {
             $parts = ($line.Trim() -split '\s+')
             if ($parts.Count -ge 5 -and ($parts[0] -eq 'TCP' -or $parts[0] -eq 'tcp')) {
-                if ($activeSockets.Count -lt 15) {
-                    $local = $parts[1]; $remote = $parts[2]; $state = $parts[3]
-                    $procId = 0; [int]::TryParse($parts[4], [ref]$procId) | Out-Null
-                    $lAddr = $local; $lPort = 0
-                    if ($local -match '^(.*):(\d+)$') { $lAddr = $matches[1]; $lPort = [int]$matches[2] }
-                    $rAddr = $remote; $rPort = 0
-                    if ($remote -match '^(.*):(\d+)$') { $rAddr = $matches[1]; $rPort = [int]$matches[2] }
-                    $activeSockets += [PSCustomObject]@{
-                        LocalAddress = $lAddr
-                        LocalPort = $lPort
-                        RemoteAddress = $rAddr
-                        RemotePort = $rPort
-                        State = $state
-                        PID = $procId
-                    }
+                $local = $parts[1]; $remote = $parts[2]; $state = $parts[3]
+                $procId = 0; [int]::TryParse($parts[4], [ref]$procId) | Out-Null
+                $lAddr = $local; $lPort = 0
+                if ($local -match '^(.*):(\d+)$') { $lAddr = $matches[1]; $lPort = [int]$matches[2] }
+                $rAddr = $remote; $rPort = 0
+                if ($remote -match '^(.*):(\d+)$') { $rAddr = $matches[1]; $rPort = [int]$matches[2] }
+                $sockObj = [PSCustomObject]@{
+                    LocalAddress = $lAddr
+                    LocalPort = $lPort
+                    RemoteAddress = $rAddr
+                    RemotePort = $rPort
+                    State = $state
+                    PID = $procId
+                }
+                if ($state -eq 'ESTABLISHED') {
+                    if ($establishedSockets.Count -lt 25) { $establishedSockets += $sockObj }
+                } elseif ($state -eq 'LISTENING') {
+                    if ($listeningSockets.Count -lt 20) { $listeningSockets += $sockObj }
                 }
             }
         }
+        $sortedEst = $establishedSockets | Sort-Object { if ($_.RemoteAddress -like '127.*' -or $_.RemoteAddress -eq 'localhost') { 1 } else { 0 } }
+        $activeSockets = @($sortedEst) + @($listeningSockets)
     }
 } catch {}
 
@@ -1099,6 +1106,51 @@ LINUX_INV_CMD = f"python3 -c \"import base64; exec(base64.b64decode('{b64_li}').
 
 # Per-node OS cache ("windows" or "linux")
 node_os_cache = {}
+
+def resolve_port_service(port):
+    """Maps well-known standard networking ports to human-readable protocol tags."""
+    port_map = {
+        80: "HTTP",
+        443: "HTTPS",
+        22: "SSH",
+        3000: "SSH (Custom)",
+        53: "DNS",
+        445: "SMB",
+        135: "RPC",
+        139: "NetBIOS",
+        3389: "RDP",
+        8088: "SIEM Gateway",
+        5900: "VNC",
+        7070: "AnyDesk",
+        3306: "MySQL",
+        5432: "PostgreSQL",
+        8080: "HTTP-Alt"
+    }
+    try:
+        return port_map.get(int(port), "")
+    except Exception:
+        return ""
+
+def enrich_sockets_with_processes(sockets, procs):
+    """Enriches network socket entries with matched process names and friendly service tags."""
+    if not sockets:
+        return []
+    proc_map = {}
+    for p in procs or []:
+        pid = p.get("PID") or p.get("Id") or p.get("pid")
+        pname = p.get("Name") or p.get("name")
+        if pid and pname:
+            try:
+                proc_map[int(pid)] = str(pname)
+            except Exception:
+                pass
+    for s in sockets:
+        spid = s.get("PID")
+        if spid and spid in proc_map:
+            s["ProcessName"] = proc_map[spid]
+        if not s.get("Service"):
+            s["Service"] = resolve_port_service(s.get("RemotePort")) or resolve_port_service(s.get("LocalPort"))
+    return sockets
 
 
 def parse_ram_data(raw_ram, raw_cpu=None, raw_board=None, raw_mem_modules=None):
@@ -1921,6 +1973,8 @@ def poll_ssh_node_worker(node_id):
                 w_board = ""
                 w_gpus = []
                 w_disks = []
+                active_sockets_est = []
+                active_sockets_listen = []
                 active_sockets = []
                 w_pagefile_bytes = 0
                 win_rx_bytes = None
@@ -2000,21 +2054,48 @@ def poll_ssh_node_worker(node_id):
                                 w_disks.append(d_desc)
                     elif line.startswith("TCP ") or line.startswith("tcp "):
                         parts = line.split()
-                        if len(parts) >= 5 and len(active_sockets) < 20:
+                        if len(parts) >= 5:
                             l_addr, l_port = parts[1].rsplit(':', 1) if ':' in parts[1] else (parts[1], 0)
                             r_addr, r_port = parts[2].rsplit(':', 1) if ':' in parts[2] else (parts[2], 0)
                             try:
                                 pid = int(parts[4])
                             except Exception:
                                 pid = 0
-                            active_sockets.append({
+                            try:
+                                l_p_int = int(l_port) if str(l_port).isdigit() else 0
+                                r_p_int = int(r_port) if str(r_port).isdigit() else 0
+                            except Exception:
+                                l_p_int, r_p_int = 0, 0
+                            state = parts[3].upper()
+                            svc = resolve_port_service(r_p_int) or resolve_port_service(l_p_int)
+                            sock_entry = {
                                 "LocalAddress": l_addr,
-                                "LocalPort": int(l_port) if str(l_port).isdigit() else 0,
+                                "LocalPort": l_p_int,
                                 "RemoteAddress": r_addr,
-                                "RemotePort": int(r_port) if str(r_port).isdigit() else 0,
-                                "State": parts[3],
-                                "PID": pid
-                            })
+                                "RemotePort": r_p_int,
+                                "State": state,
+                                "PID": pid,
+                                "Service": svc,
+                                "ProcessName": ""
+                            }
+                            if state == "ESTABLISHED":
+                                if len(active_sockets_est) < 30:
+                                    active_sockets_est.append(sock_entry)
+                            elif state == "LISTENING":
+                                if len(active_sockets_listen) < 20:
+                                    active_sockets_listen.append(sock_entry)
+
+                # Sort ESTABLISHED: prioritize external connections over loopback 127.0.0.1
+                def _est_sort_key(item):
+                    ra = str(item.get("RemoteAddress", ""))
+                    if ra.startswith("127.") or ra == "localhost":
+                        return 2
+                    return 1
+                active_sockets_est.sort(key=_est_sort_key)
+                active_sockets = (active_sockets_est + active_sockets_listen)[:25]
+                curr["active_sockets"] = active_sockets
+                curr["established_sockets"] = active_sockets_est
+                curr["listening_sockets"] = active_sockets_listen
 
                 # Calculate real-time Windows network delta rate (dynamic KB/s)
                 if win_rx_bytes is not None and win_tx_bytes is not None:
@@ -3081,7 +3162,9 @@ def get_node_telemetry_snapshot(node_id):
         "activeWindowPid": data.get("active_window_pid"),
         "open_windows": data.get("open_windows", []),
         "openWindows": data.get("open_windows", []),
-        "activeSockets": active_sockets,
+        "activeSockets": enrich_sockets_with_processes(active_sockets, top_processes),
+        "establishedSockets": enrich_sockets_with_processes(data.get("established_sockets") or [s for s in active_sockets if s.get("State") == "ESTABLISHED"], top_processes),
+        "listeningSockets": enrich_sockets_with_processes(data.get("listening_sockets") or [s for s in active_sockets if s.get("State") == "LISTENING"], top_processes),
         "network": {
             "rxKbps": data.get("net_rx_kbps", 0.0),
             "txKbps": data.get("net_tx_kbps", 0.0),

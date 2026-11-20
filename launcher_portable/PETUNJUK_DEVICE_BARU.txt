@@ -1,0 +1,43 @@
+================================================================================
+   PANDUAN MENJALANKAN DASHBOARD SIEM PADA DEVICE / LAPTOP BARU (PORTABLE)
+================================================================================
+
+Folder ini dirancang khusus agar repositori hasil "git clone" dapat langsung 
+dijalankan pada komputer/laptop baru dengan 1-klik tanpa konfigurasi rumit.
+
+--------------------------------------------------------------------------------
+LANGKAH 1: MENYALAKAN DASHBOARD (1-KLIK)
+--------------------------------------------------------------------------------
+1. Cukup klik ganda (double-click) file:
+   "start_dashboard_portable.bat"
+
+2. Script cerdas ini akan otomatis:
+   a. Memeriksa ketersediaan Python di komputer Anda.
+   b. Menginstal library yang dibutuhkan (paramiko, cryptography) secara otomatis.
+   c. Mendeteksi alamat IP LAN komputer Anda.
+   d. Menyalakan server SIEM dan langsung membuka browser ke:
+      http://localhost:8088
+
+--------------------------------------------------------------------------------
+LANGKAH 2: AGAR BISA DIAKSES DARI DEVICE LAIN (HP / TABLET / LAPTOP LAIN)
+--------------------------------------------------------------------------------
+Jika Anda ingin membuka dashboard ini dari HP atau laptop lain di jaringan lokal:
+
+1. Buka port 8088 di firewall:
+   Klik kanan file "buka_firewall_port_8088.bat" -> pilih "Run as administrator".
+   (Cukup dilakukan 1 kali saja di komputer host).
+
+2. Pastikan koneksi Wi-Fi/LAN komputer host berstatus "Private Network":
+   - Buka Windows Settings -> Network & Internet -> Wi-Fi (atau Ethernet).
+   - Pastikan Network profile type terpilih: "Private network".
+
+3. Buka browser di HP/Tablet/Laptop lain (yang terhubung ke Wi-Fi yang sama):
+   Ketik alamat IP yang tertera pada jendela hitam launcher, contoh:
+   http://192.168.x.x:8088/easy.html
+
+--------------------------------------------------------------------------------
+CATATAN PENTING:
+--------------------------------------------------------------------------------
+- Jangan menutup jendela hitam console selama Anda ingin dashboard tetap aktif.
+- File-file asli di folder "hardware-dashboard" tetap utuh dan tidak terpengaruh.
+================================================================================

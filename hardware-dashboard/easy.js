@@ -14,6 +14,9 @@ let cachedEvents = [];
 let cachedAlerts = [];
 let easyCurrentBottomTab = 'events';
 let easyEventsFilter = 'ALL';
+let easyCurrentSocketTab = 'est';
+let cachedSocketsEst = [];
+let cachedSocketsListen = [];
 
 function sortEasyProcs(col) {
   if (easySortCol === col) {
@@ -461,29 +464,106 @@ function updateUI(data) {
   const procs = data.topProcesses || [];
   renderEasyProcs(procs);
 
-  // Active Sockets
-  const sockList = document.getElementById('sockets-list');
-  const sockBadge = document.getElementById('sockets-count-badge');
-  if (sockBadge) sockBadge.innerText = `${sockets.length} Sockets`;
-  if (sockList) {
-    if (sockets.length > 0) {
-      sockList.innerHTML = sockets.slice(0, 10).map(s => `
-        <div class="flex items-center justify-between py-1 border-b border-[#E5E5E3] last:border-none">
-          <span class="text-[#0A0A0A] font-bold truncate max-w-[130px]">${escapeHtml(s.LocalAddress)}:${s.LocalPort}</span>
-          <span class="text-[#888886]">→ ${escapeHtml(s.RemoteAddress)}:${s.RemotePort}</span>
-          <span class="badge ${s.State === 'ESTABLISHED' ? 'badge-success' : 'badge-neutral'} text-[9px] font-bold">${escapeHtml(s.State || 'TCP')}</span>
-        </div>
-      `).join('');
-    } else {
-      sockList.innerHTML = '<div class="py-2 text-center text-[#888886] font-sans text-xs">Tidak ada socket TCP aktif.</div>';
-    }
-  }
+  // Active & Listening Network Sockets
+  const rawActive = data.activeSockets || [];
+  cachedSocketsEst = data.establishedSockets || rawActive.filter(s => s.State === 'ESTABLISHED');
+  cachedSocketsListen = data.listeningSockets || rawActive.filter(s => s.State === 'LISTENING');
+  renderEasySockets();
 
   // Zona 4: Windows Event Stream & Safety Alerts
   cachedEvents = data.osEventLogs || [];
   generateSafetyAlerts(data);
   renderEasyEventsTable();
   renderEasyAlertsTable();
+}
+
+// Copy LAN Access URL for Multi-Device (HP/Tablet/Laptop)
+async function copyLanUrl(btn) {
+  try {
+    const port = window.location.port || '8088';
+    let host = window.location.hostname;
+    const url = `${window.location.protocol}//${host}:${port}/easy.html`;
+    await copyEasyText(url, btn);
+    const textSpan = document.getElementById('btn-lan-url-text');
+    if (textSpan) {
+      const orig = textSpan.innerText;
+      textSpan.innerText = '✓ Tersalin!';
+      setTimeout(() => { textSpan.innerText = orig; }, 1800);
+    }
+  } catch (err) {
+    console.error('Gagal menyalin LAN URL:', err);
+  }
+}
+window.copyLanUrl = copyLanUrl;
+
+// Switch between Established Outbound and Listening Inbound Sockets
+function switchEasySocketTab(tab) {
+  easyCurrentSocketTab = tab;
+  const btnEst = document.getElementById('btn-sock-tab-est');
+  const btnListen = document.getElementById('btn-sock-tab-listen');
+  if (tab === 'est') {
+    if (btnEst) btnEst.className = 'px-2 py-0.5 rounded font-bold bg-white text-[#0A0A0A] shadow-sm transition';
+    if (btnListen) btnListen.className = 'px-2 py-0.5 rounded font-medium text-[#888886] hover:text-[#0A0A0A] transition';
+  } else {
+    if (btnListen) btnListen.className = 'px-2 py-0.5 rounded font-bold bg-white text-[#0A0A0A] shadow-sm transition';
+    if (btnEst) btnEst.className = 'px-2 py-0.5 rounded font-medium text-[#888886] hover:text-[#0A0A0A] transition';
+  }
+  renderEasySockets();
+}
+window.switchEasySocketTab = switchEasySocketTab;
+
+function renderEasySockets() {
+  const sockList = document.getElementById('sockets-list');
+  const sockBadge = document.getElementById('sockets-count-badge');
+  if (!sockList) return;
+
+  const isEst = (easyCurrentSocketTab === 'est');
+  const items = isEst ? cachedSocketsEst : cachedSocketsListen;
+
+  if (sockBadge) {
+    sockBadge.innerText = `${items.length} ${isEst ? 'Koneksi Aktif' : 'Port Terbuka'}`;
+  }
+
+  if (items.length === 0) {
+    sockList.innerHTML = `<div class="py-3 text-center text-[#888886] font-sans text-xs">Tidak ada socket ${isEst ? 'aktif (ESTABLISHED)' : 'terbuka (LISTENING)'}.</div>`;
+    return;
+  }
+
+  sockList.innerHTML = items.slice(0, 15).map(s => {
+    if (isEst) {
+      const pName = s.ProcessName || 'Aplikasi';
+      const pidStr = s.PID ? `(PID ${s.PID})` : '';
+      const svcTag = s.Service ? `<span class="text-blue-600 font-bold ml-1">[${escapeHtml(s.Service)}]</span>` : '';
+      return `
+        <div class="py-1 border-b border-[#E5E5E3] last:border-none space-y-0.5">
+          <div class="flex items-center justify-between text-[11px]">
+            <span class="font-bold text-[#0A0A0A] truncate max-w-[140px]">${escapeHtml(pName)} <span class="text-[#888886] font-normal text-[10px] font-mono">${pidStr}</span></span>
+            <span class="badge badge-success text-[9px] font-bold">ESTABLISHED</span>
+          </div>
+          <div class="flex items-center justify-between text-[10px] text-[#888886] font-mono">
+            <span class="truncate max-w-[95px]" title="${escapeHtml(s.LocalAddress)}:${s.LocalPort}">${escapeHtml(s.LocalAddress)}:${s.LocalPort}</span>
+            <span class="text-right truncate max-w-[130px]" title="${escapeHtml(s.RemoteAddress)}:${s.RemotePort}">→ <b class="text-[#0A0A0A]">${escapeHtml(s.RemoteAddress)}:${s.RemotePort}</b>${svcTag}</span>
+          </div>
+        </div>
+      `;
+    } else {
+      const pName = s.ProcessName || (s.PID ? `PID ${s.PID}` : 'System');
+      const svcTag = s.Service ? `<span class="text-emerald-700 font-semibold ml-1">(${escapeHtml(s.Service)})</span>` : '';
+      const iface = (s.LocalAddress === '0.0.0.0') ? 'Semua (0.0.0.0)' : s.LocalAddress;
+      return `
+        <div class="py-1 border-b border-[#E5E5E3] last:border-none space-y-0.5">
+          <div class="flex items-center justify-between text-[11px]">
+            <span class="font-bold text-[#0A0A0A] truncate max-w-[140px]">Port ${s.LocalPort}${svcTag}</span>
+            <span class="badge badge-neutral text-[9px] font-bold">LISTENING</span>
+          </div>
+          <div class="flex items-center justify-between text-[10px] text-[#888886] font-mono">
+            <span class="truncate max-w-[130px]">${escapeHtml(iface)}</span>
+            <span class="text-[#0A0A0A] font-medium truncate max-w-[100px]">${escapeHtml(pName)}</span>
+          </div>
+        </div>
+      `;
+    }
+  }).join('');
 }
 
 function renderEasyProcs(rawProcs) {

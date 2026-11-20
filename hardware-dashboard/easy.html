@@ -129,8 +129,16 @@
           </button>
         </div>
 
-        <!-- Node Header Identity Pill -->
+        <!-- Node Header Identity Pill & Multi-Device Access -->
         <div class="flex items-center space-x-2 font-mono text-xs">
+          <!-- LAN Access URL Badge (1-Click Copy for HP/Tablet/Other Devices) -->
+          <button id="btn-copy-lan-url" onclick="copyLanUrl(this)" class="px-2 py-1 rounded-lg bg-[#F4F4F2] hover:bg-[#EAEAEA] border border-[#E5E5E3] flex items-center gap-1.5 text-xs font-mono text-[#0A0A0A] transition" title="Klik untuk salin alamat akses dashboard untuk HP/Tablet/Laptop lain di LAN">
+            <svg class="w-3.5 h-3.5 text-[#16A34A]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"></path>
+            </svg>
+            <span id="btn-lan-url-text">Akses HP/LAN</span>
+          </button>
+
           <div id="connection-badge" class="badge badge-success flex items-center gap-1.5 py-1 px-2.5">
             <span id="connection-dot" class="w-2 h-2 rounded-full bg-emerald-500"></span>
             <span id="connection-text">CONNECTING...</span>
@@ -458,13 +466,20 @@
           </table>
         </div>
 
-        <!-- Established TCP Connections (1 Kolom Samping) -->
+        <!-- Network Sockets Sentinel (1 Kolom Samping) -->
         <div class="border border-[#E5E5E3] rounded-xl p-3 bg-[#F9F9F7] space-y-2 flex flex-col justify-between">
-          <div class="flex items-center justify-between text-[11px] font-mono border-b border-[#E5E5E3] pb-1.5">
-            <span class="font-bold text-[#888886] uppercase">Established TCP Connections</span>
-            <span class="text-[10px] text-emerald-600 font-semibold" id="sockets-count-badge">0 Sockets</span>
+          <div class="flex items-center justify-between border-b border-[#E5E5E3] pb-1.5 gap-1">
+            <div class="flex items-center p-0.5 rounded-lg bg-[#EAEAEA] text-[10px] font-mono">
+              <button id="btn-sock-tab-est" onclick="switchEasySocketTab('est')" class="px-2 py-0.5 rounded font-bold bg-white text-[#0A0A0A] shadow-sm transition">
+                Aktif (EST)
+              </button>
+              <button id="btn-sock-tab-listen" onclick="switchEasySocketTab('listen')" class="px-2 py-0.5 rounded font-medium text-[#888886] hover:text-[#0A0A0A] transition">
+                Listen (Port)
+              </button>
+            </div>
+            <span class="text-[10px] text-emerald-600 font-semibold font-mono" id="sockets-count-badge">0 Sockets</span>
           </div>
-          <div id="sockets-list" class="space-y-1 font-mono text-[11px] max-h-52 overflow-y-auto pr-1">
+          <div id="sockets-list" class="space-y-1.5 font-mono text-[11px] max-h-52 overflow-y-auto pr-1">
             <!-- Sockets rendered via JS -->
           </div>
         </div>
