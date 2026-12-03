@@ -1,0 +1,52 @@
+================================================================================
+        PETUNJUK PEMASANGAN SIEM PUSH AGENT (WINDOWS 10 & WINDOWS 11)
+================================================================================
+
+Folder ini berisi Push Agent ringan khusus Windows 10 & Windows 11 (Semua Versi:
+Home, Single Language, Pro, Enterprise, 1809 s/d 25H2).
+
+Keunggulan dibanding SSH Windows:
+  - TIDAK perlu menginstal Python di PC target
+  - TIDAK perlu mengaktifkan OpenSSH Server / membuka port di PC target
+  - AMAN dari perubahan IP otomatis (DHCP / pindah Wi-Fi)
+  - SANGAT RINGAN (1 loop PowerShell persisten, beban CPU < 1%)
+  - Membaca Active Window (aplikasi yang sedang dibuka), Suhu CPU, & Event Log
+
+--------------------------------------------------------------------------------
+LANGKAH 1 : PASTIKAN PORT 8088 TERBUKA DI PC SERVER DASHBOARD
+--------------------------------------------------------------------------------
+Di PC Server (komputer yang menjalankan server dashboard):
+  - Jalankan 1x saja: launcher_portable\buka_firewall_port_8088.bat
+
+--------------------------------------------------------------------------------
+LANGKAH 2 : DAFTARKAN PROFIL DI DASHBOARD (PRE-REGISTER)
+--------------------------------------------------------------------------------
+1. Buka Dashboard SIEM (Easy Mode / SIEM / Hardware NOC).
+2. Klik tombol "+ Tambah Target" / "+ Tambah Profil".
+3. Pilih metode koneksi: [ Push Agent (Windows 10/11) ].
+4. Isi Nama Alias (contoh: PC Kasir 1) lalu klik "Simpan Profil".
+5. Salin 3 informasi yang tampil di kotak Kredensial Agent:
+   - URL Server Dashboard (contoh: http://192.168.1.3:8088)
+   - Node ID              (contoh: node_a1b2c3d4)
+   - Agent Token
+
+--------------------------------------------------------------------------------
+LANGKAH 3 : PASANG AGENT DI PC TARGET WINDOWS 10 / 11
+--------------------------------------------------------------------------------
+1. Salin folder "agent_windows" ini ke PC Target (via Flashdisk / Share LAN).
+2. Double-click file:
+      install_agent_1click.bat
+3. Klik "Yes" saat muncul konfirmasi Administrator (UAC) - hanya 1x ini saja.
+4. Masukkan URL Server, Node ID, dan Agent Token yang tadi disalin.
+5. Selesai! Agent langsung berjalan senyap di background dan otomatis aktif
+   setiap kali user login tanpa jendela hitam CMD.
+
+--------------------------------------------------------------------------------
+CARA UNINSTALL (HAPUS BERSIH)
+--------------------------------------------------------------------------------
+Double-click file:
+   uninstall_agent_1click.bat
+Semua Scheduled Task, proses background, dan folder C:\ProgramData\SIEM_Agent
+akan langsung dibersihkan.
+================================================================================
+

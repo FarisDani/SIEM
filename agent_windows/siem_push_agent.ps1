@@ -1,0 +1,746 @@
+<#
+.SYNOPSIS
+    SIEM Telemetry Lightweight Push Agent for Windows 10 & 11 (All Versions)
+.DESCRIPTION
+    Persistent PowerShell 5.1+ collector that runs silently in the user's logged-in session
+    (no Python required, zero WMIC dependency, Win 10 & Win 11 24H2/25H2 compatible).
+    Sends fast metrics every N seconds (default 3s) and full hardware inventory every ~60s
+    via HTTP POST to the SIEM Hardware Dashboard server (/api/agent/push).
+#>
+param(
+    [string]$ConfigPath = "C:\ProgramData\SIEM_Agent\agent_config.json",
+    [switch]$TestOnce,
+    [switch]$DryRun
+)
+
+$ErrorActionPreference = "SilentlyContinue"
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls11 -bor [Net.SecurityProtocolType]::Tls
+
+# Win32 API for accurate Foreground Active Window detection in User Session
+if (-not ("SiemWin32Window" -as [type])) {
+    try {
+        Add-Type -TypeDefinition @"
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+
+public static class SiemWin32Window {
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
+
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    public static string GetActiveWindowTitle(out int pid) {
+        pid = 0;
+        IntPtr hwnd = GetForegroundWindow();
+        if (hwnd == IntPtr.Zero) return "";
+        uint procId = 0;
+        GetWindowThreadProcessId(hwnd, out procId);
+        pid = (int)procId;
+        StringBuilder sb = new StringBuilder(512);
+        int len = GetWindowText(hwnd, sb, sb.Capacity);
+        return len > 0 ? sb.ToString().Trim() : "";
+    }
+}
+"@ -ErrorAction SilentlyContinue
+    } catch {}
+}
+
+Add-Type -AssemblyName Microsoft.VisualBasic -ErrorAction SilentlyContinue
+
+# Load Configuration
+if (-not $DryRun) {
+    if (-not (Test-Path $ConfigPath)) {
+        Write-Error "[SIEM Agent] Config file not found: $ConfigPath"
+        exit 1
+    }
+    try {
+        $cfg = Get-Content -Path $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    } catch {
+        Write-Error "[SIEM Agent] Failed to parse config JSON: $_"
+        exit 1
+    }
+    $serverUrl = ([string]$cfg.serverUrl).Trim().TrimEnd('/')
+    $nodeId = ([string]$cfg.nodeId).Trim()
+    $agentToken = ([string]$cfg.agentToken).Trim()
+    $intervalSec = if ($cfg.intervalSeconds -and [double]$cfg.intervalSeconds -ge 1.0) { [double]$cfg.intervalSeconds } else { 3.0 }
+
+    if (-not $serverUrl -or -not $nodeId -or -not $agentToken) {
+        Write-Error "[SIEM Agent] serverUrl, nodeId, and agentToken are required in $ConfigPath"
+        exit 1
+    }
+} else {
+    $serverUrl = "http://127.0.0.1:8088"
+    $nodeId = "dry_run_node"
+    $agentToken = "dry_run_token"
+    $intervalSec = 3.0
+}
+
+$endpointUrl = "$serverUrl/api/agent/push"
+$hostName = $env:COMPUTERNAME
+
+# Helper: Detect primary LAN IPv4 address
+function Get-LocalLanIP {
+    try {
+        $ips = [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() |
+            Where-Object {
+                $_.OperationalStatus -eq 'Up' -and
+                $_.NetworkInterfaceType -ne 'Loopback' -and
+                $_.Description -notmatch 'Virtual|Hyper-V|WSL|VMware|VirtualBox|Loopback|TAP|VPN'
+            } | ForEach-Object {
+                $_.GetIPProperties().UnicastAddresses | Where-Object {
+                    $_.Address.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork -and
+                    $_.Address.IPAddressToString -notlike '169.254.*' -and
+                    $_.Address.IPAddressToString -ne '127.0.0.1'
+                }
+            }
+        if ($ips) {
+            $first = @($ips)[0]
+            return $first.Address.IPAddressToString
+        }
+    } catch {}
+    return ""
+}
+
+# Helper: Collect Active Foreground Window (User Session)
+function Get-ForegroundWindowInfo {
+    $res = @{ Title = ""; PID = $null }
+    try {
+        $fPid = 0
+        $title = [SiemWin32Window]::GetActiveWindowTitle([ref]$fPid)
+        if ($fPid -gt 0) {
+            $res.PID = $fPid
+            if ($title) {
+                $res.Title = $title
+            } else {
+                $p = Get-Process -Id $fPid -ErrorAction SilentlyContinue
+                if ($p) {
+                    $res.Title = if ($p.MainWindowTitle) { $p.MainWindowTitle.Trim() } else { $p.ProcessName }
+                }
+            }
+        }
+    } catch {}
+    if (-not $res.Title) {
+        $res.Title = "Desktop / Idle"
+    }
+    return $res
+}
+
+# Helper: Collect Fast Metrics (runs every cycle ~3s)
+$script:prevNetRx = $null
+$script:prevNetTx = $null
+$script:prevNetTime = $null
+$script:peakRxKbps = 0.0
+$script:peakTxKbps = 0.0
+
+function Collect-FastTelemetry {
+    # 1. CPU Load + Disk Activity/Read/Write via single Get-Counter batch
+    $cpuLoad = 0.0
+    $diskMbps = 0.0
+    $diskPct = 0.0
+    $diskRead = 0.0
+    $diskWrite = 0.0
+
+    try {
+        $cList = (Get-Counter `
+            '\Processor Information(_Total)\% Processor Utility', `
+            '\PhysicalDisk(_Total)\Disk Bytes/sec', `
+            '\PhysicalDisk(_Total)\% Disk Time', `
+            '\PhysicalDisk(_Total)\Disk Read Bytes/sec', `
+            '\PhysicalDisk(_Total)\Disk Write Bytes/sec' `
+            -ErrorAction SilentlyContinue).CounterSamples
+        if ($cList) {
+            foreach ($cs in $cList) {
+                if ($cs.Path -match 'processor utility') { $cpuLoad = [math]::Round([math]::Min(100.0, [math]::Max(0.0, [double]$cs.CookedValue)), 1) }
+                elseif ($cs.Path -match 'disk read bytes/sec') { $diskRead = [math]::Round([double]$cs.CookedValue / 1MB, 2) }
+                elseif ($cs.Path -match 'disk write bytes/sec') { $diskWrite = [math]::Round([double]$cs.CookedValue / 1MB, 2) }
+                elseif ($cs.Path -match 'disk bytes/sec') { $diskMbps = [math]::Round([double]$cs.CookedValue / 1MB, 2) }
+                elseif ($cs.Path -match 'disk time') { $diskPct = [math]::Round([math]::Min(100.0, [math]::Max(0.0, [double]$cs.CookedValue)), 1) }
+            }
+        }
+    } catch {}
+
+    if ($cpuLoad -eq 0.0) {
+        try {
+            $pCpu = Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'" -ErrorAction SilentlyContinue
+            if ($pCpu -and $null -ne $pCpu.PercentProcessorTime) {
+                $cpuLoad = [math]::Round([double]$pCpu.PercentProcessorTime, 1)
+            }
+        } catch {}
+    }
+
+    # 2. CPU Temp via Thermal Zone Counter or MSAcpi_ThermalZoneTemperature
+    $cpuTemp = $null
+    try {
+        $tzc = (Get-Counter '\Thermal Zone Information(*)\Temperature' -ErrorAction SilentlyContinue).CounterSamples
+        if ($tzc) {
+            $validTemps = @()
+            foreach ($t in $tzc) {
+                $deg = [math]::Round([double]$t.CookedValue - 273.15, 1)
+                if ($deg -ge 24.0 -and $deg -le 115.0) { $validTemps += $deg }
+            }
+            if ($validTemps.Count -gt 0) { $cpuTemp = ($validTemps | Measure-Object -Maximum).Maximum }
+        }
+    } catch {}
+    if ($null -eq $cpuTemp) {
+        try {
+            $acpi = Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction SilentlyContinue
+            if ($acpi) {
+                $validAcpi = @()
+                foreach ($a in $acpi) {
+                    $deg = [math]::Round(([double]$a.CurrentTemperature / 10.0) - 273.15, 1)
+                    if ($deg -ge 24.0 -and $deg -le 115.0) { $validAcpi += $deg }
+                }
+                if ($validAcpi.Count -gt 0) { $cpuTemp = ($validAcpi | Measure-Object -Maximum).Maximum }
+            }
+        } catch {}
+    }
+
+    # 3. RAM Live Usage (fast, zero WMIC)
+    $totRamGb = 0.0; $freeRamGb = 0.0; $usedRamGb = 0.0; $usedRamPct = 0.0
+    try {
+        $comp = New-Object Microsoft.VisualBasic.Devices.ComputerInfo
+        $totRamGb = [math]::Round($comp.TotalPhysicalMemory / 1GB, 1)
+        $freeRamGb = [math]::Round($comp.AvailablePhysicalMemory / 1GB, 1)
+        $usedRamGb = [math]::Round([math]::Max(0.0, $totRamGb - $freeRamGb), 1)
+        if ($totRamGb -gt 0) { $usedRamPct = [math]::Round(($usedRamGb / $totRamGb) * 100.0, 1) }
+    } catch {}
+
+    # 4. Network Live Rate via netstat -e
+    $rxKbps = 0.0; $txKbps = 0.0; $rxTotalGb = 0.0; $txTotalGb = 0.0
+    $discards = 0; $errors = 0; $rxUnicast = 0; $txUnicast = 0
+    try {
+        $nsOut = netstat -e 2>$null
+        if ($nsOut) {
+            foreach ($nline in $nsOut) {
+                $trim = $nline.Trim()
+                if ($trim -match '^Bytes\s+(\d+)\s+(\d+)') {
+                    $lRx = [double]$matches[1]
+                    $lTx = [double]$matches[2]
+                    $nowT = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0
+                    if ($null -ne $script:prevNetRx -and $null -ne $script:prevNetTx -and $null -ne $script:prevNetTime) {
+                        $dt = [math]::Max(0.5, $nowT - $script:prevNetTime)
+                        if ($lRx -ge $script:prevNetRx) { $rxKbps = [math]::Round(($lRx - $script:prevNetRx) / $dt / 1024.0, 1) }
+                        if ($lTx -ge $script:prevNetTx) { $txKbps = [math]::Round(($lTx - $script:prevNetTx) / $dt / 1024.0, 1) }
+                        if ($rxKbps -gt $script:peakRxKbps) { $script:peakRxKbps = $rxKbps }
+                        if ($txKbps -gt $script:peakTxKbps) { $script:peakTxKbps = $txKbps }
+                    }
+                    $rxTotalGb = [math]::Round($lRx / 1GB, 2)
+                    $txTotalGb = [math]::Round($lTx / 1GB, 2)
+                    $script:prevNetRx = $lRx
+                    $script:prevNetTx = $lTx
+                    $script:prevNetTime = $nowT
+                } elseif ($trim -match '^Discards\s+(\d+)\s+(\d+)') {
+                    $discards = [int]$matches[1] + [int]$matches[2]
+                } elseif ($trim -match '^Errors\s+(\d+)\s+(\d+)') {
+                    $errors = [int]$matches[1] + [int]$matches[2]
+                } elseif ($trim -match '^Unicast packets\s+(\d+)\s+(\d+)') {
+                    $rxUnicast = [int64]$matches[1]
+                    $txUnicast = [int64]$matches[2]
+                }
+            }
+        }
+    } catch {}
+
+    # 5. Active TCP Sockets (ESTABLISHED prioritized + LISTENING)
+    $establishedSockets = @()
+    $listeningSockets = @()
+    try {
+        $nsLines = netstat -ano -p tcp 2>$null
+        if ($nsLines) {
+            foreach ($line in $nsLines) {
+                $parts = ($line.Trim() -split '\s+')
+                if ($parts.Count -ge 5 -and ($parts[0] -eq 'TCP' -or $parts[0] -eq 'tcp')) {
+                    $local = $parts[1]; $remote = $parts[2]; $state = $parts[3]
+                    $procId = 0; [int]::TryParse($parts[4], [ref]$procId) | Out-Null
+                    $lAddr = $local; $lPort = 0
+                    if ($local -match '^(.*):(\d+)$') { $lAddr = $matches[1]; $lPort = [int]$matches[2] }
+                    $rAddr = $remote; $rPort = 0
+                    if ($remote -match '^(.*):(\d+)$') { $rAddr = $matches[1]; $rPort = [int]$matches[2] }
+                    $sockObj = [PSCustomObject]@{
+                        LocalAddress = $lAddr
+                        LocalPort = $lPort
+                        RemoteAddress = $rAddr
+                        RemotePort = $rPort
+                        State = $state
+                        PID = $procId
+                    }
+                    if ($state -eq 'ESTABLISHED') {
+                        if ($establishedSockets.Count -lt 25) { $establishedSockets += $sockObj }
+                    } elseif ($state -eq 'LISTENING') {
+                        if ($listeningSockets.Count -lt 20) { $listeningSockets += $sockObj }
+                    }
+                }
+            }
+            $establishedSockets = @($establishedSockets | Sort-Object { if ($_.RemoteAddress -like '127.*' -or $_.RemoteAddress -eq 'localhost') { 1 } else { 0 } })
+        }
+    } catch {}
+    $activeSockets = @($establishedSockets) + @($listeningSockets)
+
+    # 6. Active Foreground Window
+    $fg = Get-ForegroundWindowInfo
+
+    return [PSCustomObject]@{
+        cpuLoadPct = $cpuLoad
+        cpuTemp = $cpuTemp
+        ram = [PSCustomObject]@{
+            totalGb = $totRamGb
+            freeGb = $freeRamGb
+            usedGb = $usedRamGb
+            usedPct = $usedRamPct
+        }
+        disk = [PSCustomObject]@{
+            activityPct = $diskPct
+            speedMbps = $diskMbps
+            readMbps = $diskRead
+            writeMbps = $diskWrite
+        }
+        network = [PSCustomObject]@{
+            rxKbps = $rxKbps
+            txKbps = $txKbps
+            rxPeakKbps = $script:peakRxKbps
+            txPeakKbps = $script:peakTxKbps
+            rxTotalGb = $rxTotalGb
+            txTotalGb = $txTotalGb
+            discards = $discards
+            errors = $errors
+            rxUnicast = $rxUnicast
+            txUnicast = $txUnicast
+        }
+        activeWindow = $fg.Title
+        activeWindowPid = $fg.PID
+        activeSockets = $activeSockets
+        establishedSockets = $establishedSockets
+        listeningSockets = $listeningSockets
+    }
+}
+
+# Helper: Collect Slow Full Hardware Inventory (startup + every ~60s)
+function Collect-FullInventory {
+    # 1. Motherboard & BIOS via Registry
+    $bios = Get-ItemProperty 'HKLM:\HARDWARE\DESCRIPTION\System\BIOS' -ErrorAction SilentlyContinue
+    $boardMfg = if ($bios.BaseBoardManufacturer) { $bios.BaseBoardManufacturer } else { $bios.SystemManufacturer }
+    $boardProd = if ($bios.BaseBoardProduct -and $bios.BaseBoardProduct -ne 'Default string') { $bios.BaseBoardProduct } else { $bios.SystemProductName }
+    $biosVer = if ($bios.BIOSVersion) { $bios.BIOSVersion } else { $bios.BaseBoardVersion }
+
+    # 2. CPU Specs via Registry + CIM
+    $cpuReg = Get-ItemProperty 'HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0' -ErrorAction SilentlyContinue
+    $cpuName = if ($cpuReg.ProcessorNameString) { $cpuReg.ProcessorNameString.Trim() } else { $env:PROCESSOR_IDENTIFIER }
+    $baseMhz = if ($cpuReg.'~MHz') { [int]$cpuReg.'~MHz' } else { 0 }
+    $threads = [int]$env:NUMBER_OF_PROCESSORS
+    $cores = $threads
+    try {
+        $cpuCim = Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($cpuCim) {
+            if ($cpuCim.NumberOfCores) { $cores = [int]$cpuCim.NumberOfCores }
+            if ($cpuCim.NumberOfLogicalProcessors) { $threads = [int]$cpuCim.NumberOfLogicalProcessors }
+            if ($cpuCim.MaxClockSpeed) { $baseMhz = [int]$cpuCim.MaxClockSpeed }
+        }
+    } catch {}
+
+    # 3. OS Version via Registry (Win 10 & Win 11 accurate build)
+    $osCaption = "Windows OS"; $dispVer = ""; $buildNum = 0; $ubr = ""
+    $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue
+    if ($cv) {
+        $pName = [string]$cv.ProductName
+        if ($cv.CurrentMajorVersionNumber -ge 10 -and [int]$cv.CurrentBuildNumber -ge 22000) {
+            $pName = $pName -replace 'Windows 10', 'Windows 11'
+        }
+        $osCaption = $pName
+        $dispVer = [string]$cv.DisplayVersion
+        $buildNum = [int]$cv.CurrentBuild
+        $ubr = [string]$cv.UBR
+    }
+
+    # 4. System Uptime
+    $uptimeSec = 0
+    try {
+        $uSample = (Get-Counter '\System\System Up Time' -ErrorAction SilentlyContinue).CounterSamples[0]
+        if ($uSample -and $uSample.CookedValue -gt 0) { $uptimeSec = [int]$uSample.CookedValue }
+    } catch {}
+    if ($uptimeSec -le 0) {
+        try {
+            $osCim = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
+            if ($osCim -and $osCim.LastBootUpTime) {
+                $uptimeSec = [int]((Get-Date) - $osCim.LastBootUpTime).TotalSeconds
+            }
+        } catch {}
+    }
+
+    # 5. RAM Summary & Modules via CIM (Zero WMIC)
+    $comp = New-Object Microsoft.VisualBasic.Devices.ComputerInfo
+    $totRamGb = [math]::Round($comp.TotalPhysicalMemory / 1GB, 1)
+    $freeRamGb = [math]::Round($comp.AvailablePhysicalMemory / 1GB, 1)
+    $usedRamGb = [math]::Round([math]::Max(0.0, $totRamGb - $freeRamGb), 1)
+    $usedRamPct = if ($totRamGb -gt 0) { [math]::Round(($usedRamGb / $totRamGb) * 100, 1) } else { 0 }
+
+    $cacheBytes = 0; $commitBytes = 0; $commitLimitBytes = 0
+    try {
+        $mCounters = (Get-Counter '\Memory\Cache Bytes', '\Memory\Committed Bytes', '\Memory\Commit Limit' -ErrorAction SilentlyContinue).CounterSamples
+        foreach ($mc in $mCounters) {
+            if ($mc.Path -match 'cache bytes') { $cacheBytes = [double]$mc.CookedValue }
+            elseif ($mc.Path -match 'committed bytes') { $commitBytes = [double]$mc.CookedValue }
+            elseif ($mc.Path -match 'commit limit') { $commitLimitBytes = [double]$mc.CookedValue }
+        }
+    } catch {}
+
+    $isDdr5 = ($cpuName -match '14100|14400|14700|13420|13700|Ryzen 7|DDR5')
+    $defaultRamType = if ($isDdr5) { "DDR5" } else { "DDR4" }
+    $defaultRamSpeed = if ($isDdr5) { 4800 } else { 3200 }
+
+    $memModules = @()
+    try {
+        $chips = Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue
+        if ($chips) {
+            $sIdx = 1
+            foreach ($c in $chips) {
+                $cCap = if ($c.Capacity) { [math]::Round([double]$c.Capacity / 1GB, 1) } else { 0.0 }
+                $cSpd = if ($c.ConfiguredClockSpeed -and [int]$c.ConfiguredClockSpeed -gt 0) { [int]$c.ConfiguredClockSpeed } elseif ($c.Speed -and [int]$c.Speed -gt 0) { [int]$c.Speed } else { $defaultRamSpeed }
+                $smType = $defaultRamType
+                if ($c.SMBIOSMemoryType -eq 34) { $smType = "DDR5" }
+                elseif ($c.SMBIOSMemoryType -eq 26) { $smType = "DDR4" }
+                elseif ($c.SMBIOSMemoryType -eq 24) { $smType = "DDR3" }
+                $cLoc = if ($c.DeviceLocator) { $c.DeviceLocator.Trim() } else { "DIMM $sIdx" }
+                $cBank = if ($c.BankLabel) { $c.BankLabel.Trim() } else { "Channel $([char](64 + $sIdx))" }
+                $cMfg = if ($c.Manufacturer) { $c.Manufacturer.Trim() } else { "Physical RAM" }
+                $cPart = if ($c.PartNumber) { $c.PartNumber.Trim() } else { "$smType-$cSpd" }
+                if ($cCap -gt 0) {
+                    $memModules += [PSCustomObject]@{
+                        slot = $cLoc
+                        bank = $cBank
+                        capacityGb = $cCap
+                        speedMhz = $cSpd
+                        manufacturer = $cMfg
+                        partNumber = $cPart
+                        type = "$smType Active"
+                    }
+                    $sIdx++
+                }
+            }
+        }
+    } catch {}
+
+    # 6. Per-Core Loads
+    $coreLoads = @()
+    try {
+        $pCounters = (Get-Counter '\Processor(*)\% Processor Time' -ErrorAction SilentlyContinue).CounterSamples
+        foreach ($c in $pCounters) {
+            if ($c.Path -match '\\processor\((.+)\)\\% processor time') {
+                $inst = $matches[1]
+                if ($inst -ne '_total') {
+                    $cNum = 0
+                    if ([int]::TryParse($inst, [ref]$cNum)) {
+                        $coreLoads += [PSCustomObject]@{ Core = $cNum; LoadPct = [math]::Round([double]$c.CookedValue, 1) }
+                    }
+                }
+            }
+        }
+    } catch {}
+    $coreLoads = @($coreLoads | Sort-Object Core)
+
+    # 7. Physical Disks & Partitions (Zero WMIC)
+    $physicalDisks = @()
+    try {
+        $wDisks = Get-CimInstance Win32_DiskDrive -ErrorAction SilentlyContinue
+        if ($wDisks) {
+            foreach ($wd in $wDisks) {
+                $mName = if ($wd.Model) { $wd.Model.Trim() } else { "Physical Storage Disk" }
+                $sz = if ($wd.Size) { [math]::Round([double]$wd.Size / 1GB, 1) } else { 0.0 }
+                $iface = if ($mName -match 'NVMe') { 'NVMe PCIe M.2 SSD' } elseif ($mName -match 'ST1000|BARRACUDA|WD|SEAGATE|TOSHIBA|HDD') { '3.5" SATA HDD' } elseif ($mName -match 'SSD') { '2.5" SATA SSD' } else { 'Fixed Storage' }
+                $physicalDisks += [PSCustomObject]@{
+                    index = [int]$wd.Index
+                    model = $mName
+                    sizeGb = $sz
+                    interface = $iface
+                    mediaType = if ($wd.MediaType) { $wd.MediaType } else { 'Fixed hard disk media' }
+                    status = if ($wd.Status) { $wd.Status } else { 'OK' }
+                }
+            }
+        }
+    } catch {}
+
+    $drives = @()
+    try {
+        $parts = Get-Partition -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter }
+        if ($parts) {
+            foreach ($p in $parts) {
+                $dl = "$($p.DriveLetter):"
+                $vol = Get-Volume -DriveLetter $p.DriveLetter -ErrorAction SilentlyContinue
+                $totD = [math]::Round($p.Size / 1GB, 1)
+                $freeD = if ($vol -and $vol.SizeRemaining) { [math]::Round($vol.SizeRemaining / 1GB, 1) } else { 0.0 }
+                $usedD = [math]::Round([math]::Max(0.0, $totD - $freeD), 1)
+                $pctD = if ($totD -gt 0) { [math]::Round(($usedD / $totD) * 100, 1) } else { 0 }
+                $drives += [PSCustomObject]@{
+                    drive = $dl
+                    label = if ($vol -and $vol.FileSystemLabel) { $vol.FileSystemLabel } else { 'Local Disk' }
+                    fileSystem = if ($vol -and $vol.FileSystem) { $vol.FileSystem } else { 'NTFS' }
+                    totalGb = $totD
+                    freeGb = $freeD
+                    usedGb = $usedD
+                    usedPct = $pctD
+                    diskIndex = [int]$p.DiskNumber
+                }
+            }
+        }
+    } catch {}
+    if ($drives.Count -eq 0) {
+        try {
+            foreach ($d in [System.IO.DriveInfo]::GetDrives()) {
+                if ($d.DriveType -eq 'Fixed' -and $d.IsReady) {
+                    $totD = [math]::Round($d.TotalSize / 1GB, 1)
+                    $freeD = [math]::Round($d.AvailableFreeSpace / 1GB, 1)
+                    $usedD = [math]::Round([math]::Max(0.0, $totD - $freeD), 1)
+                    $pctD = if ($totD -gt 0) { [math]::Round(($usedD / $totD) * 100, 1) } else { 0 }
+                    $drives += [PSCustomObject]@{
+                        drive = $d.Name.TrimEnd('\')
+                        label = if ($d.VolumeLabel) { $d.VolumeLabel } else { 'Local Disk' }
+                        fileSystem = $d.DriveFormat
+                        totalGb = $totD
+                        freeGb = $freeD
+                        usedGb = $usedD
+                        usedPct = $pctD
+                        diskIndex = 0
+                    }
+                }
+            }
+        } catch {}
+    }
+
+    # 8. GPUs via Registry + optional nvidia-smi
+    $gpus = @()
+    try {
+        $videoKeys = Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}' -ErrorAction SilentlyContinue
+        foreach ($k in $videoKeys) {
+            $props = Get-ItemProperty $k.PSPath -ErrorAction SilentlyContinue
+            if ($props.DriverDesc) {
+                $mem = $props."HardwareInformation.qwMemorySize"
+                if (-not $mem) { $mem = $props.HardwareInformation_MemorySize }
+                $vramGb = if ($mem) { [math]::Round([double]$mem / 1GB, 1) } else { 0 }
+                $gname = $props.DriverDesc
+                $isDiscrete = ($gname -match 'RTX|GTX|Radeon RX|GeForce|Arc A|Quadro') -and -not ($gname -match 'UHD|HD Graphics|Iris|Radeon\(TM\) Graphics')
+                $gpus += [PSCustomObject]@{
+                    Name = $gname
+                    VRAM_GB = $vramGb
+                    DriverVersion = $props.DriverVersion
+                    IsDiscrete = $isDiscrete
+                }
+            }
+        }
+    } catch {}
+
+    $gpuSmi = @()
+    try {
+        $smiRaw = & nvidia-smi --query-gpu=temperature.gpu,name,power.draw,fan.speed --format=csv,noheader,nounits 2>$null
+        if ($smiRaw) {
+            foreach ($line in @($smiRaw)) {
+                $parts = $line -split ',\s*'
+                if ($parts.Count -ge 4) {
+                    $t = if ($parts[0] -ne '[N/A]' -and $parts[0].Trim() -ne '') { [double]$parts[0] } else { $null }
+                    $pw = if ($parts[2] -ne '[N/A]' -and $parts[2].Trim() -ne '') { [double]$parts[2] } else { $null }
+                    $fan = if ($parts[3] -ne '[N/A]' -and $parts[3].Trim() -ne '') { [double]$parts[3] } else { $null }
+                    $gpuSmi += [PSCustomObject]@{ TempC = $t; Name = $parts[1].Trim(); PowerW = $pw; FanPct = $fan }
+                }
+            }
+        }
+    } catch {}
+
+    # 9. Battery (Laptop vs Desktop)
+    $batObj = [PSCustomObject]@{ HasBattery = $false; Voltage = 0.0; Percent = 100 }
+    try {
+        $bat = Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($bat) {
+            $batObj = [PSCustomObject]@{
+                HasBattery = $true
+                Voltage = if ($bat.DesignVoltage) { [math]::Round([double]$bat.DesignVoltage / 1000.0, 2) } else { 0.0 }
+                Percent = if ($null -ne $bat.EstimatedChargeRemaining) { [int]$bat.EstimatedChargeRemaining } else { 100 }
+            }
+        }
+    } catch {}
+
+    # 10. Top Processes (GUI user apps prioritized + Top RAM)
+    $allProcsList = Get-Process -ErrorAction SilentlyContinue
+    $totalProcs = if ($allProcsList) { $allProcsList.Count } else { 0 }
+    $totalThreads = 0
+    if ($allProcsList) {
+        foreach ($ap in $allProcsList) { try { $totalThreads += $ap.Threads.Count } catch {} }
+    }
+
+    $friendlyAppNames = @{
+        'chrome' = 'Google Chrome'; 'msedge' = 'Microsoft Edge'; 'firefox' = 'Mozilla Firefox'
+        'excel' = 'Microsoft Excel'; 'winword' = 'Microsoft Word'; 'powerpnt' = 'Microsoft PowerPoint'
+        'notepad' = 'Notepad'; 'code' = 'Visual Studio Code'; 'anydesk' = 'AnyDesk Remote'
+        'discord' = 'Discord'; 'telegram' = 'Telegram'; 'whatsapp' = 'WhatsApp Desktop'
+        'vlc' = 'VLC Media Player'; 'acrobat' = 'Adobe Acrobat Reader'
+    }
+    $systemSessionProcs = @(
+        'svchost','dwm','csrss','lsass','smss','winlogon','fontdrvhost',
+        'searchhost','startmenuexperiencehost','textinputhost','securityhealthsystray',
+        'ctfmon','runtimebroker','backgroundtaskhost','shellexperiencehost',
+        'sihost','taskhostw','conhost','dllhost','spoolsv'
+    )
+
+    $topProcs = @(); $seenGui = @{}; $addedPids = @{}
+    if ($allProcsList) {
+        $userApps = $allProcsList | Where-Object { $_.SessionId -gt 0 -and $systemSessionProcs -notcontains $_.ProcessName.ToLower() } | Sort-Object WorkingSet64 -Descending
+        foreach ($p in $userApps) {
+            $procId = [int]$p.Id
+            $pNameLower = $p.ProcessName.ToLower()
+            $wTitle = try { [string]$p.MainWindowTitle } catch { "" }
+            $desc = try { $p.Description } catch { "" }
+            if (-not $desc -and $friendlyAppNames.ContainsKey($pNameLower)) { $desc = $friendlyAppNames[$pNameLower] }
+            if (-not $desc) { $desc = $p.ProcessName }
+            $hasWin = ($wTitle -and $wTitle.Trim() -ne "") -or $friendlyAppNames.ContainsKey($pNameLower)
+            $finalWinTitle = if ($wTitle -and $wTitle.Trim() -ne "") { $wTitle.Trim() } elseif ($friendlyAppNames.ContainsKey($pNameLower)) { $friendlyAppNames[$pNameLower] } else { "" }
+            if ($hasWin -and -not $seenGui.ContainsKey($pNameLower)) {
+                $seenGui[$pNameLower] = $true; $addedPids[$procId] = $true
+                $stStr = ""; try { $stStr = $p.StartTime.ToString('HH:mm:ss') } catch {}
+                $topProcs += [PSCustomObject]@{
+                    Id = $procId; PID = $procId; Name = $p.ProcessName; AppName = $desc
+                    WindowTitle = $finalWinTitle; RAM_MB = [math]::Round($p.WorkingSet64 / 1MB, 1)
+                    CPU = 0.0; CPU_Pct = 0.0; CPU_Sec = if ($p.CPU) { [math]::Round($p.CPU, 1) } else { 0.0 }
+                    Disk_MB = 0.0; NetConns = 0; NetPorts = ""; User = $env:USERNAME; StartTime = $stStr; HasWindow = $true
+                }
+            }
+        }
+        foreach ($p in ($allProcsList | Sort-Object WorkingSet64 -Descending)) {
+            if ($topProcs.Count -ge 35) { break }
+            $procId = [int]$p.Id
+            if ($addedPids.ContainsKey($procId)) { continue }
+            $addedPids[$procId] = $true
+            $wTitle = try { [string]$p.MainWindowTitle } catch { "" }
+            $desc = try { $p.Description } catch { "" }
+            if (-not $desc) { $desc = $p.ProcessName }
+            $stStr = ""; try { $stStr = $p.StartTime.ToString('HH:mm:ss') } catch {}
+            $topProcs += [PSCustomObject]@{
+                Id = $procId; PID = $procId; Name = $p.ProcessName; AppName = $desc
+                WindowTitle = $wTitle; RAM_MB = [math]::Round($p.WorkingSet64 / 1MB, 1)
+                CPU = 0.0; CPU_Pct = 0.0; CPU_Sec = if ($p.CPU) { [math]::Round($p.CPU, 1) } else { 0.0 }
+                Disk_MB = 0.0; NetConns = 0; NetPorts = ""; User = ""; StartTime = $stStr; HasWindow = [bool]($wTitle -ne "")
+            }
+        }
+    }
+
+    # 11. Windows Event Logs (System, Application, and Security if elevated)
+    $events = @()
+    try {
+        $recentEvents = Get-WinEvent -FilterHashtable @{LogName=@('System', 'Application')} -MaxEvents 15 -ErrorAction SilentlyContinue
+        if ($recentEvents) {
+            foreach ($e in $recentEvents) {
+                $events += [PSCustomObject]@{
+                    Time = $e.TimeCreated.ToString('HH:mm:ss')
+                    Date = $e.TimeCreated.ToString('yyyy-MM-dd')
+                    Log = $e.LogName
+                    Source = $e.ProviderName
+                    EventId = $e.Id
+                    Level = if ($e.LevelDisplayName) { $e.LevelDisplayName } else { 'Information' }
+                    Message = if ($e.Message) { ($e.Message.Trim() -replace '[\r\n]+', ' ') } else { '' }
+                }
+            }
+        }
+    } catch {}
+    try {
+        $secEvents = Get-WinEvent -FilterHashtable @{LogName='Security'} -MaxEvents 5 -ErrorAction SilentlyContinue
+        if ($secEvents) {
+            foreach ($e in $secEvents) {
+                $events += [PSCustomObject]@{
+                    Time = $e.TimeCreated.ToString('HH:mm:ss')
+                    Date = $e.TimeCreated.ToString('yyyy-MM-dd')
+                    Log = 'Security'
+                    Source = $e.ProviderName
+                    EventId = $e.Id
+                    Level = if ($e.LevelDisplayName) { $e.LevelDisplayName } else { 'Information' }
+                    Message = if ($e.Message) { ($e.Message.Trim() -replace '[\r\n]+', ' ') } else { '' }
+                }
+            }
+        }
+    } catch {}
+
+    return [PSCustomObject]@{
+        Board = [PSCustomObject]@{ Manufacturer = $boardMfg; Product = $boardProd; BIOSVersion = $biosVer }
+        CPU = [PSCustomObject]@{ Name = $cpuName; Cores = $cores; Threads = $threads; MaxClockMhz = $baseMhz; BaseMhz = $baseMhz; L3CacheKb = 0; CurrentVoltage = $null }
+        RAM_Summary = [PSCustomObject]@{
+            Total = $totRamGb; Free = $freeRamGb; Used = $usedRamGb; Pct = $usedRamPct
+            CacheGb = [math]::Round($cacheBytes / 1GB, 2)
+            CommittedGb = [math]::Round($commitBytes / 1GB, 1)
+            CommitLimitGb = [math]::Round($commitLimitBytes / 1GB, 1)
+        }
+        RAM_Modules = $memModules
+        PhysicalDisks = $physicalDisks
+        Partitions = $drives
+        GPUs = $gpus
+        GpuSmi = $gpuSmi
+        Battery = $batObj
+        OS = [PSCustomObject]@{ ProductName = $osCaption; DisplayVersion = $dispVer; CurrentBuild = $buildNum; UBR = $ubr }
+        UptimeSeconds = $uptimeSec
+        CoreLoads = $coreLoads
+        TopProcesses = $topProcs
+        Events = $events
+        TasksSummary = [PSCustomObject]@{ TotalProcesses = $totalProcs; TotalThreads = $totalThreads }
+    }
+}
+
+# ==============================================================================
+# MAIN PERSISTENT TELEMETRY PUSH LOOP
+# ==============================================================================
+$cycle = 0
+$inventoryEveryCycles = [math]::Max(1, [int][math]::Round(60.0 / $intervalSec))
+
+while ($true) {
+    $loopStart = Get-Date
+    try {
+        $fast = Collect-FastTelemetry
+        $inv = $null
+        if ($cycle -eq 0 -or ($cycle % $inventoryEveryCycles) -eq 0 -or $TestOnce -or $DryRun) {
+            $inv = Collect-FullInventory
+        }
+
+        $payloadObj = [PSCustomObject]@{
+            nodeId = $nodeId
+            hostname = $hostName
+            localIp = (Get-LocalLanIP)
+            username = $env:USERNAME
+            timestamp = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
+            fast = $fast
+            inventory = $inv
+        }
+
+        $jsonBody = $payloadObj | ConvertTo-Json -Depth 6 -Compress
+
+        if ($DryRun) {
+            Write-Output $jsonBody
+            exit 0
+        }
+
+        $headers = @{ "X-Agent-Token" = $agentToken }
+        $resp = Invoke-RestMethod -Uri $endpointUrl -Method Post -Headers $headers -Body ([System.Text.Encoding]::UTF8.GetBytes($jsonBody)) -ContentType "application/json; charset=utf-8" -TimeoutSec 5 -ErrorAction Stop
+
+        if ($resp -and $resp.interval -and [double]$resp.interval -ge 1.0) {
+            $newInt = [double]$resp.interval
+            if ($newInt -ne $intervalSec) {
+                $intervalSec = $newInt
+                $inventoryEveryCycles = [math]::Max(1, [int][math]::Round(60.0 / $intervalSec))
+            }
+        }
+
+        if ($TestOnce) {
+            Write-Output "OK: Connected to $endpointUrl as $nodeId"
+            exit 0
+        }
+    } catch {
+        if ($TestOnce) {
+            Write-Error "FAILED: $($_.Exception.Message)"
+            exit 2
+        }
+        # Silent resilience on background disconnect; retry next cycle
+    }
+
+    $cycle++
+    $elapsed = ((Get-Date) - $loopStart).TotalSeconds
+    $sleepSec = [math]::Max(0.5, $intervalSec - $elapsed)
+    Start-Sleep -Milliseconds ([int]($sleepSec * 1000))
+}
+

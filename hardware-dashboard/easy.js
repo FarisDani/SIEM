@@ -5,6 +5,7 @@
 
 let activeNodeId = null;
 let registeredNodes = [];
+let serverLanUrl = `${window.location.protocol}//${window.location.hostname}:${window.location.port || '8088'}`;
 let pollTimer = null;
 let streamActive = true;
 let easySortCol = 'ram';
@@ -189,12 +190,13 @@ function drawEasySparkline(canvasId, dataPoints, strokeColor, fillColor, minVal 
 // Fetch Registered Nodes & Build Tabs
 async function loadNodes() {
   try {
-    const res = await fetch('/api/nodes');
+    const res = await fetch('/api/nodes', { cache: 'no-store' });
     if (!res.ok) return;
     const data = await res.json();
     registeredNodes = data.nodes || [];
+    if (data.serverLanUrl) serverLanUrl = data.serverLanUrl;
 
-    if (!activeNodeId && registeredNodes.length > 0) {
+    if ((!activeNodeId || !registeredNodes.some(n => n.id === activeNodeId)) && registeredNodes.length > 0) {
       activeNodeId = data.activeNodeId || registeredNodes[0].id;
     }
     renderTabs();
@@ -211,13 +213,17 @@ function renderTabs() {
   container.innerHTML = registeredNodes.map(n => {
     const isActive = n.id === activeNodeId;
     const isConnected = n.connected !== false;
-    const dotColor = isConnected ? 'bg-emerald-500' : 'bg-rose-500';
+    const isWaiting = n.type === 'PUSH_AGENT' && n.errorType === 'WAITING_AGENT';
+    const dotColor = isConnected ? 'bg-emerald-500' : (isWaiting ? 'bg-amber-400' : 'bg-rose-500');
+    const typeTag = n.type === 'PUSH_AGENT' ? 'AGENT' : (n.type === 'LOCAL_HOST' ? 'LOCAL' : 'SSH');
+    const hostLabel = n.type === 'PUSH_AGENT' ? (n.host && n.host !== 'Menunggu Agent...' ? n.host : 'Agent') : (n.host || 'local');
 
     return `
       <button onclick="selectNode('${n.id}')" class="px-3 py-1.5 rounded-xl border text-xs font-mono font-bold flex items-center space-x-2 transition ${isActive ? 'bg-[#0A0A0A] text-white border-[#0A0A0A] shadow-sm' : 'bg-white text-[#0A0A0A] border-[#E5E5E3] hover:border-black/30'}">
         <span class="w-2 h-2 rounded-full ${dotColor}"></span>
         <span>${escapeHtml(n.name)}</span>
-        <span class="text-[10px] opacity-75 font-normal">(${n.host || 'local'})</span>
+        <span class="text-[9px] px-1 py-0.2 rounded ${isActive ? 'bg-white/20 text-white' : 'bg-[#F4F4F2] text-[#4A4A48]'}">${typeTag}</span>
+        <span class="text-[10px] opacity-75 font-normal">(${escapeHtml(hostLabel)})</span>
       </button>
     `;
   }).join('');
@@ -225,6 +231,11 @@ function renderTabs() {
 
 function selectNode(nodeId) {
   activeNodeId = nodeId;
+  fetch('/api/nodes/select', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: nodeId })
+  }).catch(() => { });
   renderTabs();
   fetchMetrics();
 }
@@ -248,12 +259,31 @@ function updateUI(data) {
   if (!data) return;
 
   const connected = data.connected !== false;
+  const nodeType = data.nodeType || data.sourceMode || 'SSH_REMOTE';
   const connBadge = document.getElementById('connection-badge');
   const connDot = document.getElementById('connection-dot');
   const connText = document.getElementById('connection-text');
 
   if (connBadge && connDot && connText) {
-    if (connected) {
+    if (nodeType === 'LOCAL_HOST') {
+      connBadge.className = "badge badge-success flex items-center gap-1.5 py-1 px-2.5";
+      connDot.className = "w-2 h-2 rounded-full bg-emerald-500";
+      connText.innerText = `LOCAL HOST`;
+    } else if (nodeType === 'PUSH_AGENT') {
+      if (connected) {
+        connBadge.className = "badge badge-success flex items-center gap-1.5 py-1 px-2.5";
+        connDot.className = "w-2 h-2 rounded-full bg-emerald-500";
+        connText.innerText = `AGENT LIVE`;
+      } else if (data.errorType === 'WAITING_AGENT') {
+        connBadge.className = "badge badge-warning flex items-center gap-1.5 py-1 px-2.5";
+        connDot.className = "w-2 h-2 rounded-full bg-amber-500";
+        connText.innerText = `WAITING AGENT`;
+      } else {
+        connBadge.className = "badge badge-danger flex items-center gap-1.5 py-1 px-2.5";
+        connDot.className = "w-2 h-2 rounded-full bg-rose-500";
+        connText.innerText = `AGENT OFFLINE`;
+      }
+    } else if (connected) {
       connBadge.className = "badge badge-success flex items-center gap-1.5 py-1 px-2.5";
       connDot.className = "w-2 h-2 rounded-full bg-emerald-500";
       connText.innerText = `SSH ACTIVE (${data.latencyMs || 0} ms)`;
@@ -904,11 +934,278 @@ function escapeHtml(str) {
   return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+// ============================================================================
+// HYBRID PROFILE MODAL CONTROLLER (SSH REMOTE & WINDOWS PUSH AGENT)
+// ============================================================================
+function setProfileMethodMode(mode, existingAgentCreds) {
+  const typeInput = document.getElementById('modal-node-type');
+  const btnSsh = document.getElementById('btn-method-ssh');
+  const btnAgent = document.getElementById('btn-method-agent');
+  const sshGroup = document.getElementById('ssh-fields-group');
+  const agentHint = document.getElementById('agent-info-hint');
+  const agentCredsBox = document.getElementById('agent-credentials-box');
+  const intervalLabel = document.getElementById('modal-interval-label');
+  const intervalInput = document.getElementById('modal-node-interval');
+
+  const hostInput = document.getElementById('modal-node-host');
+  const portInput = document.getElementById('modal-node-port');
+  const userInput = document.getElementById('modal-node-user');
+
+  const isAgent = mode === 'PUSH_AGENT';
+  if (typeInput) typeInput.value = isAgent ? 'PUSH_AGENT' : 'SSH_REMOTE';
+
+  if (btnSsh && btnAgent) {
+    btnSsh.className = !isAgent
+      ? "py-1.5 px-2.5 rounded-lg font-bold bg-white text-[#0A0A0A] shadow-sm transition"
+      : "py-1.5 px-2.5 rounded-lg font-medium text-[#888886] hover:text-[#0A0A0A] transition";
+    btnAgent.className = isAgent
+      ? "py-1.5 px-2.5 rounded-lg font-bold bg-white text-[#0A0A0A] shadow-sm transition"
+      : "py-1.5 px-2.5 rounded-lg font-medium text-[#888886] hover:text-[#0A0A0A] transition";
+  }
+
+  if (sshGroup) sshGroup.classList.toggle('hidden', isAgent);
+  if (hostInput) hostInput.required = !isAgent;
+  if (portInput) portInput.required = !isAgent;
+  if (userInput) userInput.required = !isAgent;
+
+  if (intervalLabel) {
+    intervalLabel.innerText = isAgent ? 'Interval Kirim Agent (Detik):' : 'Interval Polling (Detik):';
+  }
+  if (intervalInput && !document.getElementById('modal-node-id').value) {
+    intervalInput.value = isAgent ? '3.0' : '2.0';
+  }
+
+  if (isAgent) {
+    const hasCreds = existingAgentCreds && existingAgentCreds.nodeId && existingAgentCreds.agentToken;
+    if (agentHint) agentHint.classList.toggle('hidden', !!hasCreds);
+    if (agentCredsBox) agentCredsBox.classList.toggle('hidden', !hasCreds);
+    if (hasCreds) {
+      document.getElementById('modal-agent-server-url').value = existingAgentCreds.serverUrl || serverLanUrl;
+      document.getElementById('modal-agent-node-id').value = existingAgentCreds.nodeId;
+      document.getElementById('modal-agent-token').value = existingAgentCreds.agentToken;
+    }
+  } else {
+    if (agentHint) agentHint.classList.add('hidden');
+    if (agentCredsBox) agentCredsBox.classList.add('hidden');
+  }
+}
+window.setProfileMethodMode = setProfileMethodMode;
+
+function openEasyProfileModal(editNode) {
+  const modal = document.getElementById('device-profile-modal');
+  if (!modal) return;
+
+  const titleEl = document.getElementById('modal-profile-title');
+  const idInput = document.getElementById('modal-node-id');
+  const nameInput = document.getElementById('modal-node-name');
+  const hostInput = document.getElementById('modal-node-host');
+  const portInput = document.getElementById('modal-node-port');
+  const userInput = document.getElementById('modal-node-user');
+  const pwdInput = document.getElementById('modal-node-password');
+  const pwdStatus = document.getElementById('modal-pwd-status');
+  const intervalInput = document.getElementById('modal-node-interval');
+  const enabledInput = document.getElementById('modal-node-enabled');
+  const deleteBtn = document.getElementById('delete-profile-btn');
+  const methodWrap = document.getElementById('modal-method-selector-wrap');
+  const feedbackEl = document.getElementById('modal-profile-feedback');
+
+  if (feedbackEl) {
+    feedbackEl.classList.add('hidden');
+    feedbackEl.innerText = '';
+  }
+
+  if (editNode) {
+    titleEl.innerText = `Edit Profil: ${editNode.name}`;
+    idInput.value = editNode.id || '';
+    nameInput.value = editNode.name || '';
+    hostInput.value = editNode.host || '';
+    portInput.value = editNode.port || 22;
+    userInput.value = editNode.user || '';
+    pwdInput.value = '';
+    if (pwdStatus) {
+      pwdStatus.innerText = editNode.hasPassword ? 'Tersimpan' : 'Belum Diisi';
+      pwdStatus.className = editNode.hasPassword ? 'badge badge-success text-[10px]' : 'badge badge-warning text-[10px]';
+    }
+    intervalInput.value = editNode.poll_interval_seconds || (editNode.type === 'PUSH_AGENT' ? 3.0 : 2.0);
+    enabledInput.checked = editNode.enabled !== false;
+
+    const isLocal = editNode.type === 'LOCAL_HOST';
+    if (deleteBtn) deleteBtn.classList.toggle('hidden', isLocal || registeredNodes.length <= 1);
+    if (methodWrap) methodWrap.classList.toggle('hidden', isLocal);
+
+    if (editNode.type === 'PUSH_AGENT') {
+      setProfileMethodMode('PUSH_AGENT', {
+        serverUrl: serverLanUrl,
+        nodeId: editNode.id,
+        agentToken: editNode.agentToken || ''
+      });
+    } else {
+      setProfileMethodMode('SSH_REMOTE');
+    }
+  } else {
+    titleEl.innerText = 'Tambah Endpoint Monitoring Baru';
+    idInput.value = '';
+    nameInput.value = '';
+    hostInput.value = '';
+    portInput.value = 22;
+    userInput.value = '';
+    pwdInput.value = '';
+    if (pwdStatus) {
+      pwdStatus.innerText = 'Baru';
+      pwdStatus.className = 'badge badge-warning text-[10px]';
+    }
+    intervalInput.value = '2.0';
+    enabledInput.checked = true;
+    if (deleteBtn) deleteBtn.classList.add('hidden');
+    if (methodWrap) methodWrap.classList.remove('hidden');
+    setProfileMethodMode('SSH_REMOTE');
+  }
+
+  modal.classList.remove('hidden');
+}
+
+function closeEasyProfileModal() {
+  const modal = document.getElementById('device-profile-modal');
+  if (modal) modal.classList.add('hidden');
+}
+
+function showEasyProfileFeedback(msg, isError) {
+  const fb = document.getElementById('modal-profile-feedback');
+  if (!fb) return;
+  fb.innerText = msg;
+  fb.className = isError
+    ? "text-center text-xs font-semibold py-1.5 px-2 rounded bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA]"
+    : "text-center text-xs font-semibold py-1.5 px-2 rounded bg-[#F0FDF4] text-[#15803D] border border-[#BBF7D0]";
+  fb.classList.remove('hidden');
+}
+
+function initEasyProfileModal() {
+  const addBtn = document.getElementById('btn-add-profile');
+  const manageBtn = document.getElementById('btn-manage-profile');
+  const closeBtn = document.getElementById('close-profile-modal-btn');
+  const cancelBtn = document.getElementById('cancel-profile-modal-btn');
+  const deleteBtn = document.getElementById('delete-profile-btn');
+  const regenBtn = document.getElementById('btn-regen-agent-token');
+  const form = document.getElementById('device-profile-form');
+
+  if (addBtn) addBtn.addEventListener('click', () => openEasyProfileModal(null));
+  if (manageBtn) {
+    manageBtn.addEventListener('click', () => {
+      const current = registeredNodes.find(n => n.id === activeNodeId) || registeredNodes[0];
+      openEasyProfileModal(current || null);
+    });
+  }
+  if (closeBtn) closeBtn.addEventListener('click', closeEasyProfileModal);
+  if (cancelBtn) cancelBtn.addEventListener('click', closeEasyProfileModal);
+
+  if (regenBtn) {
+    regenBtn.addEventListener('click', async () => {
+      const nid = document.getElementById('modal-node-id').value;
+      const name = document.getElementById('modal-node-name').value.trim();
+      if (!nid) return;
+      if (!confirm('Buat ulang Agent Token? PC target harus memperbarui token agar tetap terhubung.')) return;
+      try {
+        const res = await fetch('/api/nodes/save', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: nid,
+            name: name || 'Push Agent',
+            type: 'PUSH_AGENT',
+            poll_interval_seconds: parseFloat(document.getElementById('modal-node-interval').value || '3'),
+            enabled: document.getElementById('modal-node-enabled').checked,
+            regenerate_token: true
+          })
+        });
+        const data = await res.json();
+        if (res.ok && data.agentToken) {
+          document.getElementById('modal-agent-token').value = data.agentToken;
+          if (data.serverLanUrl) document.getElementById('modal-agent-server-url').value = data.serverLanUrl;
+          showEasyProfileFeedback('✓ Token baru berhasil dibuat! Salin token baru ke PC target.', false);
+          loadNodes();
+        }
+      } catch (err) {
+        showEasyProfileFeedback('Gagal regenerate token.', true);
+      }
+    });
+  }
+
+  if (deleteBtn) {
+    deleteBtn.addEventListener('click', async () => {
+      const nid = document.getElementById('modal-node-id').value;
+      if (!nid) return;
+      if (!confirm('Hapus profil endpoint ini dari dashboard?')) return;
+      try {
+        const res = await fetch(`/api/nodes?id=${encodeURIComponent(nid)}`, { method: 'DELETE' });
+        const data = await res.json();
+        if (res.ok && data.status === 'success') {
+          activeNodeId = data.activeNodeId || null;
+          closeEasyProfileModal();
+          loadNodes();
+        } else {
+          showEasyProfileFeedback(data.message || 'Gagal menghapus profil.', true);
+        }
+      } catch (err) {
+        showEasyProfileFeedback('Kesalahan koneksi saat menghapus profil.', true);
+      }
+    });
+  }
+
+  if (form) {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const nid = document.getElementById('modal-node-id').value.trim();
+      const ntype = document.getElementById('modal-node-type').value || 'SSH_REMOTE';
+      const payload = {
+        id: nid || null,
+        name: document.getElementById('modal-node-name').value.trim(),
+        type: ntype,
+        host: document.getElementById('modal-node-host').value.trim(),
+        port: parseInt(document.getElementById('modal-node-port').value || '22', 10),
+        user: document.getElementById('modal-node-user').value.trim(),
+        password: document.getElementById('modal-node-password').value,
+        poll_interval_seconds: parseFloat(document.getElementById('modal-node-interval').value || (ntype === 'PUSH_AGENT' ? '3' : '2')),
+        enabled: document.getElementById('modal-node-enabled').checked
+      };
+
+      try {
+        const res = await fetch('/api/nodes/save', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (res.ok && data.status === 'success') {
+          activeNodeId = data.nodeId || activeNodeId;
+          await loadNodes();
+          if (ntype === 'PUSH_AGENT' && data.agentToken) {
+            document.getElementById('modal-node-id').value = data.nodeId;
+            document.getElementById('delete-profile-btn').classList.remove('hidden');
+            setProfileMethodMode('PUSH_AGENT', {
+              serverUrl: data.serverLanUrl || serverLanUrl,
+              nodeId: data.nodeId,
+              agentToken: data.agentToken
+            });
+            showEasyProfileFeedback('✓ Profil Push Agent tersimpan! Salin 3 data di atas untuk install_agent_1click.bat.', false);
+          } else {
+            closeEasyProfileModal();
+          }
+        } else {
+          showEasyProfileFeedback(data.message || 'Gagal menyimpan profil.', true);
+        }
+      } catch (err) {
+        showEasyProfileFeedback('Kesalahan jaringan saat menyimpan profil.', true);
+      }
+    });
+  }
+}
+
 // Bootstrap
 window.addEventListener('DOMContentLoaded', () => {
   savePreferredMode('easy');
   initTheme();
   initCanvasDots();
+  initEasyProfileModal();
 
   const themeBtn = document.getElementById('theme-toggle-btn');
   if (themeBtn) themeBtn.addEventListener('click', toggleTheme);

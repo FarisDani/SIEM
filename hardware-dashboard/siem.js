@@ -6,6 +6,7 @@
 // Global State
 let streamActive = true;
 let streamInterval = null;
+let serverLanUrl = `${window.location.protocol}//${window.location.hostname}:${window.location.port || '8088'}`;
 let activeEventFilter = 'ALL';
 let activeSocView = 'PROCESSES';
 let logSearchQuery = '';
@@ -113,7 +114,7 @@ async function copyToClipboard(text, btnElement = null, successText = '✓ Tersa
   }
 }
 
-window.copyProcAudit = function(pid, btn) {
+window.copyProcAudit = function (pid, btn) {
   const procs = hardwareState.topProcesses || [];
   const p = procs.find(item => String(item.PID || item.Id) === String(pid));
   if (!p) return;
@@ -155,6 +156,7 @@ async function loadNodes() {
     if (!res.ok) return;
     const data = await res.json();
     registeredNodes = data.nodes || [];
+    if (data.serverLanUrl) serverLanUrl = data.serverLanUrl;
 
     // Ensure activeNodeId is valid
     if (!registeredNodes.some(n => n.id === activeNodeId)) {
@@ -258,7 +260,7 @@ function renderUI() {
   const cpuPct = (cpu && (cpu.loadPct != null ? cpu.loadPct : cpu.load)) != null ? Number(cpu.loadPct != null ? cpu.loadPct : cpu.load) : (hardwareState.cpu_load_pct || 0.0);
   const ramPct = (ramSummary && ramSummary.usedPct != null) ? Number(ramSummary.usedPct) : 0.0;
   const diskPct = (storage && (storage.activityPct != null ? storage.activityPct : storage.activity)) != null ? Number(storage.activityPct != null ? storage.activityPct : storage.activity) : 0.0;
-  updateDynamicStatusBadge(cpuPct, ramPct, diskPct, connected);
+  updateDynamicStatusBadge(cpuPct, ramPct, diskPct, connected, hardwareState.nodeType || hardwareState.sourceMode, hardwareState.errorType);
 
   // 1. CPU Saturation Sentinel
   const statCpuVal = document.getElementById('stat-cpu-val');
@@ -507,18 +509,29 @@ function renderUI() {
 }
 
 // Dynamic Blinking Status Dot with Criticality Thresholds
-function updateDynamicStatusBadge(cpuPct, ramPct, diskPct, connected) {
+function updateDynamicStatusBadge(cpuPct, ramPct, diskPct, connected, nodeType, errorType) {
   const badge = document.getElementById('connection-badge');
   const dot = document.getElementById('connection-status-dot');
   const text = document.getElementById('connection-status-text');
   if (!badge || !dot || !text) return;
 
+  const isAgent = nodeType === 'PUSH_AGENT';
+  const isLocal = nodeType === 'LOCAL_HOST';
+
   if (!connected) {
+    if (isAgent && errorType === 'WAITING_AGENT') {
+      badge.className = 'badge badge-warning flex items-center gap-1.5 py-1 px-3';
+      dot.className = 'status-dot pulse-medium';
+      dot.style.backgroundColor = '#EAB308';
+      dot.style.color = '#EAB308';
+      text.innerText = 'WAITING AGENT';
+      return;
+    }
     badge.className = 'badge badge-danger flex items-center gap-1.5 py-1 px-3';
     dot.className = 'status-dot pulse-fast';
     dot.style.backgroundColor = '#DC2626';
     dot.style.color = '#DC2626';
-    text.innerText = 'DISCONNECTED';
+    text.innerText = isAgent ? 'AGENT OFFLINE' : 'DISCONNECTED';
     return;
   }
 
@@ -543,7 +556,8 @@ function updateDynamicStatusBadge(cpuPct, ramPct, diskPct, connected) {
     dot.className = 'status-dot pulse-slow';
     dot.style.backgroundColor = '#16A34A';
     dot.style.color = '#16A34A';
-    text.innerText = `SSH ACTIVE (${cpuPct.toFixed(0)}%)`;
+    const prefix = isLocal ? 'LOCAL HOST' : (isAgent ? 'AGENT LIVE' : 'SSH ACTIVE');
+    text.innerText = `${prefix} (${cpuPct.toFixed(0)}%)`;
   }
 }
 
@@ -725,7 +739,7 @@ function renderEventsTable() {
 
   if (logSearchQuery.trim()) {
     const q = logSearchQuery.toLowerCase();
-    filtered = filtered.filter(e => 
+    filtered = filtered.filter(e =>
       String(e.eventId).includes(q) ||
       (e.source || '').toLowerCase().includes(q) ||
       (e.message || '').toLowerCase().includes(q) ||
@@ -805,7 +819,7 @@ function renderSocketsTable() {
   tbody.innerHTML = sockets.map(s => {
     const isListen = (s.State || '').toLowerCase() === 'listen';
     const stateBadge = isListen ? 'badge badge-warning' : 'badge badge-success';
-    const typeBadge = isListen 
+    const typeBadge = isListen
       ? '<span class="badge badge-neutral">Inbound Port</span>'
       : '<span class="badge badge-neutral">Active TCP</span>';
 
@@ -831,7 +845,7 @@ function renderSocketsTable() {
 // REAL-TIME TREND WAVEFORMS (CHART.JS - DSS-V1 PALETTE)
 function getChartGridColor() {
   const isDark = (document.documentElement.getAttribute('data-theme') === 'dark') ||
-                 (document.body && document.body.getAttribute('data-theme') === 'dark');
+    (document.body && document.body.getAttribute('data-theme') === 'dark');
   return isDark ? 'rgba(255, 255, 255, 0.07)' : '#F0F0EE';
 }
 
@@ -1143,8 +1157,8 @@ function renderOpenWindowsCards(procs) {
 
   container.innerHTML = openWindows.map((w, idx) => {
     const isNewest = idx === 0;
-    const timeHtml = w.StartTime 
-      ? `<span class="hidden sm:inline-flex items-center gap-1 text-[10px] font-mono text-[#888886]"><svg class="w-3 h-3 text-[#888886]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg><span>${w.StartTime}</span></span>` 
+    const timeHtml = w.StartTime
+      ? `<span class="hidden sm:inline-flex items-center gap-1 text-[10px] font-mono text-[#888886]"><svg class="w-3 h-3 text-[#888886]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg><span>${w.StartTime}</span></span>`
       : '';
 
     return `
@@ -1266,7 +1280,7 @@ function renderProcessesTable() {
       const binerName = (p.Name || p.ProcessName || 'Process').replace(/\.exe$/i, '');
       const appName = p.AppName || binerName;
       const groupKey = (p.AppName || binerName).toLowerCase();
-      
+
       const cpuVal = p.CPU != null ? Number(p.CPU) : (p.CPU_Pct != null ? Number(p.CPU_Pct) : 0);
       const ramNum = p.RAM_MB != null ? Number(p.RAM_MB) : (p.MemMB != null ? Number(p.MemMB) : 0);
       const diskNum = p.Disk_MB != null ? Number(p.Disk_MB) : 0;
@@ -1321,8 +1335,8 @@ function renderProcessesTable() {
     groupedList.sort((a, b) => {
       let valA = 0, valB = 0;
       if (processSort.column === 'name') {
-        return processSort.direction === 'desc' 
-          ? b.appName.localeCompare(a.appName) 
+        return processSort.direction === 'desc'
+          ? b.appName.localeCompare(a.appName)
           : a.appName.localeCompare(b.appName);
       } else if (processSort.column === 'cpu') {
         valA = a.sumCpu;
@@ -1345,7 +1359,7 @@ function renderProcessesTable() {
       const isExpanded = expandedProcGroups.has(g.groupKey);
       const pidStr = g.pids.slice(0, 3).join(', ') + (g.pids.length > 3 ? ` (+${g.pids.length - 3})` : '');
       const userStr = g.users.size > 0 ? Array.from(g.users).join(', ') : '—';
-      
+
       let winBadge = `<span class="text-[#888886] text-[11px]">Background (${g.count})</span>`;
       if (g.windows.length > 0) {
         winBadge = `
@@ -1582,6 +1596,81 @@ function switchSocTab(viewName) {
   if (viewGpu) viewGpu.classList.toggle('hidden', viewName !== 'GPU');
 }
 
+// Helper: Copy Profile Credential Input Field
+async function copyProfileField(inputId, btn) {
+  const el = document.getElementById(inputId);
+  if (!el) return;
+  const text = el.value || '';
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      el.select();
+      document.execCommand('copy');
+    }
+    if (btn) {
+      const orig = btn.innerText;
+      btn.innerText = '✓ Tersalin';
+      setTimeout(() => { btn.innerText = orig; }, 1400);
+    }
+  } catch { }
+}
+window.copyProfileField = copyProfileField;
+
+function setProfileMethodMode(mode, existingAgentCreds) {
+  const typeInput = document.getElementById('modal-node-type');
+  const btnSsh = document.getElementById('btn-method-ssh');
+  const btnAgent = document.getElementById('btn-method-agent');
+  const sshGroup = document.getElementById('ssh-fields-group');
+  const agentHint = document.getElementById('agent-info-hint');
+  const agentCredsBox = document.getElementById('agent-credentials-box');
+  const intervalLabel = document.getElementById('modal-interval-label');
+  const intervalInput = document.getElementById('modal-node-interval');
+
+  const hostInput = document.getElementById('modal-node-host');
+  const portInput = document.getElementById('modal-node-port');
+  const userInput = document.getElementById('modal-node-user');
+
+  const isAgent = mode === 'PUSH_AGENT';
+  if (typeInput) typeInput.value = isAgent ? 'PUSH_AGENT' : 'SSH_REMOTE';
+
+  if (btnSsh && btnAgent) {
+    btnSsh.className = !isAgent
+      ? 'py-1.5 px-2.5 rounded-lg font-bold bg-white text-[#0A0A0A] shadow-sm transition'
+      : 'py-1.5 px-2.5 rounded-lg font-medium text-[#888886] hover:text-[#0A0A0A] transition';
+    btnAgent.className = isAgent
+      ? 'py-1.5 px-2.5 rounded-lg font-bold bg-white text-[#0A0A0A] shadow-sm transition'
+      : 'py-1.5 px-2.5 rounded-lg font-medium text-[#888886] hover:text-[#0A0A0A] transition';
+  }
+
+  if (sshGroup) sshGroup.classList.toggle('hidden', isAgent);
+  if (hostInput) hostInput.required = !isAgent;
+  if (portInput) portInput.required = !isAgent;
+  if (userInput) userInput.required = !isAgent;
+
+  if (intervalLabel) {
+    intervalLabel.innerText = isAgent ? 'Interval Kirim Agent (Detik):' : 'Interval Polling (Detik):';
+  }
+  if (intervalInput && !document.getElementById('modal-node-id').value) {
+    intervalInput.value = isAgent ? '3.0' : '2.0';
+  }
+
+  if (isAgent) {
+    const hasCreds = existingAgentCreds && existingAgentCreds.nodeId && existingAgentCreds.agentToken;
+    if (agentHint) agentHint.classList.toggle('hidden', !!hasCreds);
+    if (agentCredsBox) agentCredsBox.classList.toggle('hidden', !hasCreds);
+    if (hasCreds) {
+      document.getElementById('modal-agent-server-url').value = existingAgentCreds.serverUrl || serverLanUrl;
+      document.getElementById('modal-agent-node-id').value = existingAgentCreds.nodeId;
+      document.getElementById('modal-agent-token').value = existingAgentCreds.agentToken;
+    }
+  } else {
+    if (agentHint) agentHint.classList.add('hidden');
+    if (agentCredsBox) agentCredsBox.classList.add('hidden');
+  }
+}
+window.setProfileMethodMode = setProfileMethodMode;
+
 // Profile Modal Controller
 function openProfileModal(nodeId = null) {
   const modal = document.getElementById('device-profile-modal');
@@ -1589,6 +1678,7 @@ function openProfileModal(nodeId = null) {
   const deleteBtn = document.getElementById('delete-profile-btn');
   const feedback = document.getElementById('modal-profile-feedback');
   const pwdStatus = document.getElementById('modal-pwd-status');
+  const methodWrap = document.getElementById('modal-method-selector-wrap');
 
   if (feedback) {
     feedback.classList.add('hidden');
@@ -1601,18 +1691,29 @@ function openProfileModal(nodeId = null) {
       if (title) title.innerText = `Edit Profil Endpoint: ${node.name}`;
       document.getElementById('modal-node-id').value = node.id;
       document.getElementById('modal-node-name').value = node.name;
-      document.getElementById('modal-node-host').value = node.host;
+      document.getElementById('modal-node-host').value = node.host || '';
       document.getElementById('modal-node-port').value = node.port || 22;
-      document.getElementById('modal-node-user').value = node.user;
-      document.getElementById('modal-node-interval').value = node.poll_interval_seconds || 2.0;
+      document.getElementById('modal-node-user').value = node.user || '';
+      document.getElementById('modal-node-interval').value = node.poll_interval_seconds || (node.type === 'PUSH_AGENT' ? 3.0 : 2.0);
       document.getElementById('modal-node-enabled').checked = node.enabled !== false;
-      
+
       const pwdInput = document.getElementById('modal-node-password');
       pwdInput.value = '';
       pwdInput.placeholder = node.hasPassword ? '•••••••• (Tersimpan di Vault - isi jika ingin ganti)' : 'Masukkan password SSH baru';
       if (pwdStatus) {
         pwdStatus.innerText = node.hasPassword ? 'Tersimpan di Vault' : 'Belum Ada Password';
         pwdStatus.className = node.hasPassword ? 'badge badge-success text-[10px]' : 'badge badge-neutral text-[10px]';
+      }
+
+      if (methodWrap) methodWrap.classList.toggle('hidden', node.type === 'LOCAL_HOST');
+      if (node.type === 'PUSH_AGENT') {
+        setProfileMethodMode('PUSH_AGENT', {
+          serverUrl: serverLanUrl,
+          nodeId: node.id,
+          agentToken: node.agentToken || ''
+        });
+      } else {
+        setProfileMethodMode('SSH_REMOTE');
       }
 
       if (deleteBtn) {
@@ -1643,6 +1744,9 @@ function openProfileModal(nodeId = null) {
       pwdStatus.innerText = 'Password Baru';
       pwdStatus.className = 'badge badge-neutral text-[10px]';
     }
+
+    if (methodWrap) methodWrap.classList.remove('hidden');
+    setProfileMethodMode('SSH_REMOTE');
 
     if (deleteBtn) deleteBtn.classList.add('hidden');
   }
@@ -1686,7 +1790,7 @@ function initBackgroundDotCanvas() {
 
   function getThemeColors() {
     const isDark = (document.documentElement.getAttribute('data-theme') === 'dark') ||
-                   (document.body && document.body.getAttribute('data-theme') === 'dark');
+      (document.body && document.body.getAttribute('data-theme') === 'dark');
     if (isDark) {
       return {
         base: [40, 40, 40],      // #282828
@@ -1781,7 +1885,7 @@ function applyTheme(theme) {
   const icon = document.getElementById('theme-icon');
   const text = document.getElementById('theme-text');
   if (icon) {
-    icon.innerHTML = theme === 'dark' 
+    icon.innerHTML = theme === 'dark'
       ? `<svg class="w-3.5 h-3.5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"></path></svg>`
       : `<svg class="w-3.5 h-3.5 text-[#0A0A0A]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"></path></svg>`;
   }
@@ -1948,18 +2052,55 @@ document.addEventListener('DOMContentLoaded', () => {
   if (closeBtn) closeBtn.addEventListener('click', closeProfileModal);
   if (cancelBtn) cancelBtn.addEventListener('click', closeProfileModal);
 
+  const regenTokenBtn = document.getElementById('btn-regen-agent-token');
+  if (regenTokenBtn) {
+    regenTokenBtn.addEventListener('click', async () => {
+      const nodeId = document.getElementById('modal-node-id').value;
+      const name = document.getElementById('modal-node-name').value.trim();
+      const feedback = document.getElementById('modal-profile-feedback');
+      if (!nodeId) return;
+      if (!confirm('Buat ulang Agent Token? PC target harus memperbarui token agar tetap terhubung.')) return;
+      try {
+        const res = await fetch('/api/nodes/save', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: nodeId,
+            name: name || 'Push Agent',
+            type: 'PUSH_AGENT',
+            poll_interval_seconds: parseFloat(document.getElementById('modal-node-interval').value) || 3.0,
+            enabled: document.getElementById('modal-node-enabled').checked,
+            regenerate_token: true
+          })
+        });
+        const resData = await res.json();
+        if (res.ok && resData.agentToken) {
+          document.getElementById('modal-agent-token').value = resData.agentToken;
+          if (resData.serverLanUrl) document.getElementById('modal-agent-server-url').value = resData.serverLanUrl;
+          if (feedback) {
+            feedback.className = 'text-center text-xs font-semibold py-1.5 rounded badge-success block';
+            feedback.innerText = '✓ Token baru berhasil dibuat! Salin token baru ke PC target.';
+            feedback.classList.remove('hidden');
+          }
+          await loadNodes();
+        }
+      } catch { }
+    });
+  }
+
   const profileForm = document.getElementById('device-profile-form');
   if (profileForm) {
     profileForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       const feedback = document.getElementById('modal-profile-feedback');
       const nodeId = document.getElementById('modal-node-id').value;
+      const nodeType = (document.getElementById('modal-node-type') ? document.getElementById('modal-node-type').value : 'SSH_REMOTE') || 'SSH_REMOTE';
       const name = document.getElementById('modal-node-name').value.trim();
       const host = document.getElementById('modal-node-host').value.trim();
       const port = parseInt(document.getElementById('modal-node-port').value) || 22;
       const user = document.getElementById('modal-node-user').value.trim();
       const password = document.getElementById('modal-node-password').value;
-      const interval = parseFloat(document.getElementById('modal-node-interval').value) || 2.0;
+      const interval = parseFloat(document.getElementById('modal-node-interval').value) || (nodeType === 'PUSH_AGENT' ? 3.0 : 2.0);
       const enabled = document.getElementById('modal-node-enabled').checked;
 
       if (feedback) {
@@ -1976,7 +2117,7 @@ document.addEventListener('DOMContentLoaded', () => {
         user,
         poll_interval_seconds: interval,
         enabled,
-        type: host === '127.0.0.1' ? 'LOCAL_HOST' : 'SSH_REMOTE'
+        type: nodeType === 'PUSH_AGENT' ? 'PUSH_AGENT' : (host === '127.0.0.1' ? 'LOCAL_HOST' : 'SSH_REMOTE')
       };
 
       if (password !== '') {
@@ -1992,16 +2133,29 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (res.ok) {
           const resData = await res.json();
-          feedback.className = 'text-center text-xs font-semibold py-1.5 rounded badge-success block';
-          feedback.innerText = '✓ Profil Endpoint Berhasil Disimpan!';
-          setTimeout(async () => {
-            closeProfileModal();
-            await loadNodes();
-            if (resData.nodeId) switchActiveNode(resData.nodeId);
-          }, 600);
+          await loadNodes();
+          if (resData.nodeId) switchActiveNode(resData.nodeId);
+
+          if (payload.type === 'PUSH_AGENT' && resData.agentToken) {
+            document.getElementById('modal-node-id').value = resData.nodeId;
+            const deleteBtn = document.getElementById('delete-profile-btn');
+            if (deleteBtn) deleteBtn.classList.remove('hidden');
+            setProfileMethodMode('PUSH_AGENT', {
+              serverUrl: resData.serverLanUrl || serverLanUrl,
+              nodeId: resData.nodeId,
+              agentToken: resData.agentToken
+            });
+            feedback.className = 'text-center text-xs font-semibold py-1.5 rounded badge-success block';
+            feedback.innerText = '✓ Profil Push Agent Tersimpan! Salin 3 data di atas untuk install_agent_1click.bat.';
+          } else {
+            feedback.className = 'text-center text-xs font-semibold py-1.5 rounded badge-success block';
+            feedback.innerText = '✓ Profil Endpoint Berhasil Disimpan!';
+            setTimeout(() => closeProfileModal(), 600);
+          }
         } else {
+          const errData = await res.json().catch(() => ({}));
           feedback.className = 'text-center text-xs font-semibold py-1.5 rounded badge-danger block';
-          feedback.innerText = 'Gagal menyimpan profil.';
+          feedback.innerText = errData.message || 'Gagal menyimpan profil.';
         }
       } catch (err) {
         feedback.className = 'text-center text-xs font-semibold py-1.5 rounded badge-danger block';
@@ -2034,7 +2188,7 @@ document.addEventListener('DOMContentLoaded', () => {
 // ============================================================================
 // DENSITY TOGGLE (Clean SOC vs btop SysAdmin Compact)
 // ============================================================================
-window.toggleDensityMode = function() {
+window.toggleDensityMode = function () {
   const isCompact = document.body.classList.toggle('density-compact');
   localStorage.setItem('siem_density_compact', isCompact ? '1' : '0');
   const dText = document.getElementById('density-text');
@@ -2050,14 +2204,14 @@ window.toggleDensityMode = function() {
       const dText = document.getElementById('density-text');
       if (dText) dText.innerText = 'Normal';
     }
-  } catch (e) {}
+  } catch (e) { }
 })();
 
 // ============================================================================
 // COLLAPSIBLE 40-CORE GRID (Expand / Collapse)
 // ============================================================================
 let isCoresExpanded = false;
-window.toggleCoresGrid = function() {
+window.toggleCoresGrid = function () {
   const grid = document.getElementById('cpu-cores-grid');
   const btn = document.getElementById('btn-toggle-cores');
   if (!grid) return;

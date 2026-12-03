@@ -13,6 +13,7 @@ let simulationMode = 'NORMAL';
 
 let activeNodeId = localStorage.getItem('hardware_dashboard_active_node') || 'node_cdecef22';
 let registeredNodes = [];
+let serverLanUrl = `${window.location.protocol}//${window.location.hostname}:${window.location.port || '8088'}`;
 let alertLogs = [];
 const maxLogCount = 100;
 
@@ -222,7 +223,7 @@ function initTooltipEngine() {
     if (!data) return;
 
     currentTarget = data.el;
-    
+
     let headerHtml = '';
     if (data.title) {
       headerHtml = `
@@ -316,8 +317,8 @@ function renderAlertsTable() {
   const tbody = document.getElementById('alerts-table-body');
   if (!tbody) return;
 
-  const filtered = activeAlertFilter === 'ALL' 
-    ? alertLogs 
+  const filtered = activeAlertFilter === 'ALL'
+    ? alertLogs
     : alertLogs.filter(a => a.severity === activeAlertFilter);
 
   const countAll = document.getElementById('count-all');
@@ -541,9 +542,9 @@ async function selectNode(nodeId) {
   activeNodeId = nodeId;
   try {
     localStorage.setItem('hardware_dashboard_active_node', nodeId);
-  } catch (e) {}
+  } catch (e) { }
   renderTopNodeTabs();
-  
+
   const activeNameElem = document.getElementById('active-node-name');
   const target = registeredNodes.find(n => n.id === nodeId);
   if (activeNameElem && target) {
@@ -556,7 +557,7 @@ async function selectNode(nodeId) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id: nodeId })
     });
-  } catch (e) {}
+  } catch (e) { }
 
   updateMetrics();
 }
@@ -568,7 +569,8 @@ async function fetchNodes() {
     if (res.ok) {
       const data = await res.json();
       registeredNodes = data.nodes || [];
-      
+      if (data.serverLanUrl) serverLanUrl = data.serverLanUrl;
+
       // Ensure activeNodeId points to a valid registered node
       const currentValid = registeredNodes.some(n => n.id === activeNodeId);
       if (!currentValid) {
@@ -864,7 +866,7 @@ function renderDynamicRam(ramModules, ramSummary) {
           <div class="flex items-center space-x-2">
             <svg class="w-4 h-4 text-[#0A0A0A] dark:text-white inline-block" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"></path></svg>
             <div>
-              <span class="text-xs font-bold text-[#0A0A0A]">${mod.slot || `DIMM Slot ${idx+1}`}</span>
+              <span class="text-xs font-bold text-[#0A0A0A]">${mod.slot || `DIMM Slot ${idx + 1}`}</span>
               <div class="text-[10px] text-[#888886] font-mono">${mod.bank || 'Channel A'}</div>
             </div>
           </div>
@@ -1172,7 +1174,56 @@ function updateUI() {
     const diskActVal = (storage && (storage.activityPct != null ? storage.activityPct : storage.activity)) != null ? Number(storage.activityPct != null ? storage.activityPct : storage.activity) : 0;
     const maxVal = Math.max(cpuLoadVal, ramPctVal);
 
-    if (sourceMode === 'SSH_REMOTE' && sshConfig) {
+    if (sourceMode === 'PUSH_AGENT') {
+      consecutiveDisconnectCycles = 0;
+      lastAutoOpenedNodeId = null;
+      if (hardwareState.connected) {
+        if (maxVal >= 85.0 || diskActVal >= 85.0) {
+          connBadge.className = 'badge badge-danger flex items-center gap-1.5 py-1 px-3';
+          if (connDot) {
+            connDot.className = 'status-dot pulse-fast';
+            connDot.style.backgroundColor = '#DC2626';
+            connDot.style.color = '#DC2626';
+          }
+          connText.innerText = `AGENT CRITICAL (${maxVal.toFixed(0)}%)`;
+        } else if (maxVal >= 70.0 || diskActVal >= 75.0) {
+          connBadge.className = 'badge badge-warning flex items-center gap-1.5 py-1 px-3';
+          if (connDot) {
+            connDot.className = 'status-dot pulse-medium';
+            connDot.style.backgroundColor = '#EAB308';
+            connDot.style.color = '#EAB308';
+          }
+          connText.innerText = `AGENT HIGH LOAD (${maxVal.toFixed(0)}%)`;
+        } else {
+          connBadge.className = 'badge badge-success flex items-center gap-1.5 py-1 px-3';
+          if (connDot) {
+            connDot.className = 'status-dot pulse-slow';
+            connDot.style.backgroundColor = '#16A34A';
+            connDot.style.color = '#16A34A';
+          }
+          connText.innerText = 'AGENT LIVE';
+        }
+        connBadge.setAttribute('data-tooltip', `Status Push Agent: Aktif menerima telemetri dari ${hardwareState.targetHost || 'Windows Target'}`);
+      } else if (hardwareState.errorType === 'WAITING_AGENT') {
+        connBadge.className = 'badge badge-warning flex items-center gap-1.5 py-1 px-3';
+        if (connDot) {
+          connDot.className = 'status-dot pulse-medium';
+          connDot.style.backgroundColor = '#EAB308';
+          connDot.style.color = '#EAB308';
+        }
+        connText.innerText = 'WAITING AGENT';
+        connBadge.setAttribute('data-tooltip', 'Menunggu agent_windows/install_agent_1click.bat dijalankan di PC target.');
+      } else {
+        connBadge.className = 'badge badge-danger flex items-center gap-1.5 py-1 px-3';
+        if (connDot) {
+          connDot.className = 'status-dot pulse-fast';
+          connDot.style.backgroundColor = '#DC2626';
+          connDot.style.color = '#DC2626';
+        }
+        connText.innerText = 'AGENT OFFLINE';
+        connBadge.setAttribute('data-tooltip', hardwareState.lastError || 'Push Agent sedang offline.');
+      }
+    } else if (sourceMode === 'SSH_REMOTE' && sshConfig) {
       if (sshConfig.connected) {
         consecutiveDisconnectCycles = 0;
         lastAutoOpenedNodeId = null;
@@ -1528,13 +1579,82 @@ async function updateMetrics() {
   }
 }
 
-// Profile Modal Controller (Strict Password Vault)
+// Helper: Copy Profile Credential Field
+async function copyProfileField(inputId, btn) {
+  const el = document.getElementById(inputId);
+  if (!el) return;
+  const text = el.value || '';
+  if (typeof copyToClipboard === 'function') {
+    await copyToClipboard(text, btn, '✓ Tersalin');
+  } else {
+    el.select();
+    document.execCommand('copy');
+  }
+}
+window.copyProfileField = copyProfileField;
+
+function setProfileMethodMode(mode, existingAgentCreds) {
+  const typeInput = document.getElementById('modal-node-type');
+  const btnSsh = document.getElementById('btn-method-ssh');
+  const btnAgent = document.getElementById('btn-method-agent');
+  const sshGroup = document.getElementById('ssh-fields-group');
+  const agentHint = document.getElementById('agent-info-hint');
+  const agentCredsBox = document.getElementById('agent-credentials-box');
+  const intervalLabel = document.getElementById('modal-interval-label');
+  const intervalInput = document.getElementById('modal-node-interval');
+
+  const hostInput = document.getElementById('modal-node-host');
+  const portInput = document.getElementById('modal-node-port');
+  const userInput = document.getElementById('modal-node-user');
+
+  const isAgent = mode === 'PUSH_AGENT';
+  if (typeInput) typeInput.value = isAgent ? 'PUSH_AGENT' : 'SSH_REMOTE';
+
+  if (btnSsh && btnAgent) {
+    btnSsh.className = !isAgent
+      ? 'py-1.5 px-2.5 rounded-lg font-bold bg-white text-[#0A0A0A] shadow-sm transition'
+      : 'py-1.5 px-2.5 rounded-lg font-medium text-[#888886] hover:text-[#0A0A0A] transition';
+    btnAgent.className = isAgent
+      ? 'py-1.5 px-2.5 rounded-lg font-bold bg-white text-[#0A0A0A] shadow-sm transition'
+      : 'py-1.5 px-2.5 rounded-lg font-medium text-[#888886] hover:text-[#0A0A0A] transition';
+  }
+
+  if (sshGroup) sshGroup.classList.toggle('hidden', isAgent);
+  if (hostInput) hostInput.required = !isAgent;
+  if (portInput) portInput.required = !isAgent;
+  if (userInput) userInput.required = !isAgent;
+
+  if (intervalLabel) {
+    intervalLabel.innerText = isAgent ? 'Interval Kirim Agent (Detik):' : 'Interval Polling (Detik):';
+  }
+  if (intervalInput && !document.getElementById('modal-node-id').value) {
+    intervalInput.value = isAgent ? '3.0' : '2.0';
+  }
+
+  if (isAgent) {
+    const hasCreds = existingAgentCreds && existingAgentCreds.nodeId && existingAgentCreds.agentToken;
+    if (agentHint) agentHint.classList.toggle('hidden', !!hasCreds);
+    if (agentCredsBox) agentCredsBox.classList.toggle('hidden', !hasCreds);
+    if (hasCreds) {
+      document.getElementById('modal-agent-server-url').value = existingAgentCreds.serverUrl || serverLanUrl;
+      document.getElementById('modal-agent-node-id').value = existingAgentCreds.nodeId;
+      document.getElementById('modal-agent-token').value = existingAgentCreds.agentToken;
+    }
+  } else {
+    if (agentHint) agentHint.classList.add('hidden');
+    if (agentCredsBox) agentCredsBox.classList.add('hidden');
+  }
+}
+window.setProfileMethodMode = setProfileMethodMode;
+
+// Profile Modal Controller (Strict Password Vault & Hybrid Push Agent)
 function openProfileModal(nodeId = null) {
   const modal = document.getElementById('device-profile-modal');
   const title = document.getElementById('modal-profile-title');
   const deleteBtn = document.getElementById('delete-profile-btn');
   const feedback = document.getElementById('modal-profile-feedback');
   const pwdStatus = document.getElementById('modal-pwd-status');
+  const methodWrap = document.getElementById('modal-method-selector-wrap');
 
   if (feedback) {
     feedback.classList.add('hidden');
@@ -1547,18 +1667,29 @@ function openProfileModal(nodeId = null) {
       title.innerText = `Edit Profil Perangkat: ${node.name}`;
       document.getElementById('modal-node-id').value = node.id;
       document.getElementById('modal-node-name').value = node.name;
-      document.getElementById('modal-node-host').value = node.host;
+      document.getElementById('modal-node-host').value = node.host || '';
       document.getElementById('modal-node-port').value = node.port || 22;
-      document.getElementById('modal-node-user').value = node.user;
-      document.getElementById('modal-node-interval').value = node.poll_interval_seconds || 2.0;
+      document.getElementById('modal-node-user').value = node.user || '';
+      document.getElementById('modal-node-interval').value = node.poll_interval_seconds || (node.type === 'PUSH_AGENT' ? 3.0 : 2.0);
       document.getElementById('modal-node-enabled').checked = node.enabled !== false;
-      
+
       const pwdInput = document.getElementById('modal-node-password');
       pwdInput.value = '';
       pwdInput.placeholder = node.hasPassword ? '•••••••• (Tersimpan di Vault - isi jika ingin ganti)' : 'Masukkan password SSH baru';
       if (pwdStatus) {
         pwdStatus.innerText = node.hasPassword ? '✓ Tersimpan di Vault' : 'Belum Ada Password';
         pwdStatus.className = node.hasPassword ? 'badge badge-success text-[10px]' : 'badge badge-neutral text-[10px]';
+      }
+
+      if (methodWrap) methodWrap.classList.toggle('hidden', node.type === 'LOCAL_HOST');
+      if (node.type === 'PUSH_AGENT') {
+        setProfileMethodMode('PUSH_AGENT', {
+          serverUrl: serverLanUrl,
+          nodeId: node.id,
+          agentToken: node.agentToken || ''
+        });
+      } else {
+        setProfileMethodMode('SSH_REMOTE');
       }
 
       if (deleteBtn) {
@@ -1574,7 +1705,7 @@ function openProfileModal(nodeId = null) {
     }
   } else {
     // New Profile
-    title.innerText = 'Tambah Profil Perangkat SSH Baru';
+    title.innerText = 'Tambah Profil Perangkat Baru';
     document.getElementById('modal-node-id').value = '';
     document.getElementById('modal-node-name').value = '';
     document.getElementById('modal-node-host').value = '';
@@ -1590,6 +1721,9 @@ function openProfileModal(nodeId = null) {
       pwdStatus.innerText = 'Password Baru';
       pwdStatus.className = 'badge badge-neutral text-[10px]';
     }
+
+    if (methodWrap) methodWrap.classList.remove('hidden');
+    setProfileMethodMode('SSH_REMOTE');
 
     if (deleteBtn) deleteBtn.classList.add('hidden');
   }
@@ -1633,7 +1767,7 @@ function initBackgroundDotCanvas() {
 
   function getThemeColors() {
     const isDark = (document.documentElement.getAttribute('data-theme') === 'dark') ||
-                   (document.body && document.body.getAttribute('data-theme') === 'dark');
+      (document.body && document.body.getAttribute('data-theme') === 'dark');
     if (isDark) {
       return {
         base: [40, 40, 40],      // #282828
@@ -1728,7 +1862,7 @@ function applyTheme(theme) {
   const icon = document.getElementById('theme-icon');
   const text = document.getElementById('theme-text');
   if (icon) {
-    icon.innerHTML = theme === 'dark' 
+    icon.innerHTML = theme === 'dark'
       ? `<svg class="w-3.5 h-3.5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"></path></svg>`
       : `<svg class="w-3.5 h-3.5 text-[#0A0A0A]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"></path></svg>`;
   }
@@ -1827,6 +1961,43 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
+  // Regenerate Push Agent Token Button
+  const regenTokenBtn = document.getElementById('btn-regen-agent-token');
+  if (regenTokenBtn) {
+    regenTokenBtn.addEventListener('click', async () => {
+      const nodeId = document.getElementById('modal-node-id').value;
+      const name = document.getElementById('modal-node-name').value.trim();
+      const feedback = document.getElementById('modal-profile-feedback');
+      if (!nodeId) return;
+      if (!confirm('Buat ulang Agent Token? PC target harus memperbarui token agar tetap terhubung.')) return;
+      try {
+        const res = await fetch('/api/nodes/save', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: nodeId,
+            name: name || 'Push Agent',
+            type: 'PUSH_AGENT',
+            poll_interval_seconds: parseFloat(document.getElementById('modal-node-interval').value) || 3.0,
+            enabled: document.getElementById('modal-node-enabled').checked,
+            regenerate_token: true
+          })
+        });
+        const resData = await res.json();
+        if (res.ok && resData.agentToken) {
+          document.getElementById('modal-agent-token').value = resData.agentToken;
+          if (resData.serverLanUrl) document.getElementById('modal-agent-server-url').value = resData.serverLanUrl;
+          if (feedback) {
+            feedback.className = 'text-center text-xs font-semibold py-1.5 rounded bg-[#F0FDF4] text-[#16A34A]';
+            feedback.innerText = '✓ Token baru berhasil dibuat! Salin token baru ke PC target.';
+            feedback.classList.remove('hidden');
+          }
+          await fetchNodes();
+        }
+      } catch { }
+    });
+  }
+
   // Profile Form Submit (Save / Edit Device)
   const profileForm = document.getElementById('device-profile-form');
   if (profileForm) {
@@ -1834,12 +2005,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       e.preventDefault();
       const feedback = document.getElementById('modal-profile-feedback');
       const nodeId = document.getElementById('modal-node-id').value;
+      const nodeType = (document.getElementById('modal-node-type') ? document.getElementById('modal-node-type').value : 'SSH_REMOTE') || 'SSH_REMOTE';
       const name = document.getElementById('modal-node-name').value.trim();
       const host = document.getElementById('modal-node-host').value.trim();
       const port = parseInt(document.getElementById('modal-node-port').value) || 22;
       const user = document.getElementById('modal-node-user').value.trim();
       const password = document.getElementById('modal-node-password').value;
-      const interval = parseFloat(document.getElementById('modal-node-interval').value) || 2.0;
+      const interval = parseFloat(document.getElementById('modal-node-interval').value) || (nodeType === 'PUSH_AGENT' ? 3.0 : 2.0);
       const enabled = document.getElementById('modal-node-enabled').checked;
 
       if (feedback) {
@@ -1856,7 +2028,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         user,
         poll_interval_seconds: interval,
         enabled,
-        type: host === '127.0.0.1' ? 'LOCAL_HOST' : 'SSH_REMOTE'
+        type: nodeType === 'PUSH_AGENT' ? 'PUSH_AGENT' : (host === '127.0.0.1' ? 'LOCAL_HOST' : 'SSH_REMOTE')
       };
 
       if (password !== '') {
@@ -1872,17 +2044,31 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         if (res.ok) {
           const resData = await res.json();
-          feedback.className = 'text-center text-xs font-semibold py-1.5 rounded bg-[#F0FDF4] text-[#16A34A]';
-          feedback.innerText = '✅ Profil Perangkat Berhasil Disimpan di Vault!';
-          triggerAlert('INFO', 'Device Vault', `Profil "${name}" (${host}) berhasil disimpan.`, 'Monitoring siap');
-          setTimeout(async () => {
-            closeProfileModal();
-            await fetchNodes();
-            if (resData.nodeId) await selectNode(resData.nodeId);
-          }, 800);
+          await fetchNodes();
+          if (resData.nodeId) await selectNode(resData.nodeId);
+
+          if (payload.type === 'PUSH_AGENT' && resData.agentToken) {
+            document.getElementById('modal-node-id').value = resData.nodeId;
+            const deleteBtn = document.getElementById('delete-profile-btn');
+            if (deleteBtn) deleteBtn.classList.remove('hidden');
+            setProfileMethodMode('PUSH_AGENT', {
+              serverUrl: resData.serverLanUrl || serverLanUrl,
+              nodeId: resData.nodeId,
+              agentToken: resData.agentToken
+            });
+            feedback.className = 'text-center text-xs font-semibold py-1.5 rounded bg-[#F0FDF4] text-[#16A34A]';
+            feedback.innerText = '✅ Profil Push Agent Tersimpan! Salin 3 data di atas untuk install_agent_1click.bat.';
+            triggerAlert('INFO', 'Push Agent', `Profil Push Agent "${name}" berhasil dibuat.`, 'Siap dipasang di PC target');
+          } else {
+            feedback.className = 'text-center text-xs font-semibold py-1.5 rounded bg-[#F0FDF4] text-[#16A34A]';
+            feedback.innerText = '✅ Profil Perangkat Berhasil Disimpan di Vault!';
+            triggerAlert('INFO', 'Device Vault', `Profil "${name}" (${host}) berhasil disimpan.`, 'Monitoring siap');
+            setTimeout(() => closeProfileModal(), 800);
+          }
         } else {
+          const errData = await res.json().catch(() => ({}));
           feedback.className = 'text-center text-xs font-semibold py-1.5 rounded bg-[#FEF2F2] text-[#DC2626]';
-          feedback.innerText = '❌ Gagal menyimpan profil perangkat.';
+          feedback.innerText = errData.message || '❌ Gagal menyimpan profil perangkat.';
         }
       } catch (err) {
         feedback.className = 'text-center text-xs font-semibold py-1.5 rounded bg-[#FEF2F2] text-[#DC2626]';
@@ -2155,7 +2341,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mode })
       });
-    } catch (e) {}
+    } catch (e) { }
     updateMetrics();
   };
 
@@ -2171,7 +2357,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ mode: 'NORMAL' })
-    }).catch(() => {});
+    }).catch(() => { });
     updateMetrics();
   });
 });

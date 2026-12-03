@@ -25,6 +25,8 @@ import subprocess
 import threading
 import urllib.parse
 import uuid
+import secrets
+import hmac
 import base64
 import hashlib
 import re
@@ -2936,6 +2938,218 @@ def poll_local_node_worker():
         cycle += 1
         time.sleep(2.0)
 
+# Helper: Detect primary LAN URL for Push Agent configuration display
+def get_server_lan_url():
+    lan_ip = "127.0.0.1"
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.settimeout(0.5)
+        s.connect(("8.8.8.8", 80))
+        lan_ip = s.getsockname()[0]
+        s.close()
+    except Exception:
+        try:
+            hostname = socket.gethostname()
+            for ip in socket.gethostbyname_ex(hostname)[2]:
+                if not ip.startswith("127.") and not ip.startswith("169.254."):
+                    lan_ip = ip
+                    break
+        except Exception:
+            pass
+    return f"http://{lan_ip}:{PORT}"
+
+
+def is_push_agent_online(node, telem):
+    """Evaluates Push Agent liveness via heartbeat watchdog."""
+    last_ts = telem.get("last_seen_ts")
+    interval = float(node.get("poll_interval_seconds", 3.0) or 3.0)
+    timeout_sec = max(15.0, interval * 4.0)
+    if last_ts is None:
+        return (False, "WAITING_AGENT", "Menunggu Push Agent terhubung dari PC target...", None)
+    age_sec = max(0.0, time.time() - float(last_ts))
+    if age_sec > timeout_sec:
+        return (False, "AGENT_OFFLINE", f"Agent offline (tidak ada laporan {int(age_sec)} detik / PC mati atau belum login)", round(age_sec, 1))
+    return (True, "NONE", "", round(age_sec, 1))
+
+
+def ingest_push_agent_telemetry(node, payload, client_ip):
+    """Ingests fast and slow telemetry JSON pushed by agent_windows/siem_push_agent.ps1."""
+    global nodes_telemetry
+    nid = node.get("id")
+    if nid not in nodes_telemetry:
+        nodes_telemetry[nid] = {
+            "connected": True,
+            "host": node.get("name", "PUSH-AGENT"),
+            "latency_ms": 1,
+            "cpu_temp": None,
+            "cpu_model": None,
+            "cpu_load_pct": 0.0,
+            "ram_modules": [],
+            "ram_summary": None,
+            "storage_disks": [],
+            "system_specs": {},
+            "os_event_logs": [],
+            "top_processes": [],
+            "active_sockets": [],
+            "established_sockets": [],
+            "listening_sockets": [],
+            "net_rx_kbps": 0.0,
+            "net_tx_kbps": 0.0,
+            "disk_activity_mbps": 0.0,
+            "disk_active_pct": 0.0,
+            "disk_read_mbps": 0.0,
+            "disk_write_mbps": 0.0
+        }
+
+    curr = nodes_telemetry[nid]
+    curr["last_seen_ts"] = time.time()
+    curr["connected"] = True
+    curr["last_error"] = ""
+    curr["error_type"] = "NONE"
+    curr["latency_ms"] = 1
+
+    reported_ip = (payload.get("localIp") or "").strip() or (client_ip or "").strip()
+    reported_host = (payload.get("hostname") or "").strip()
+    if reported_host:
+        curr["host"] = reported_host
+    if reported_ip:
+        curr["client_ip"] = reported_ip
+        if node.get("host") != reported_ip:
+            node["host"] = reported_ip
+
+    fast = payload.get("fast") or {}
+    if isinstance(fast, dict):
+        if fast.get("cpuLoadPct") is not None:
+            try:
+                curr["cpu_load_pct"] = round(float(fast.get("cpuLoadPct")), 1)
+            except Exception:
+                pass
+        if fast.get("cpuTemp") is not None:
+            try:
+                t_val = float(fast.get("cpuTemp"))
+                if 20.0 <= t_val <= 120.0:
+                    curr["cpu_temp"] = round(t_val, 1)
+            except Exception:
+                pass
+
+        f_ram = fast.get("ram")
+        if isinstance(f_ram, dict) and f_ram.get("totalGb"):
+            existing_rs = curr.get("ram_summary") or {}
+            curr["ram_summary"] = {
+                "totalGb": round(float(f_ram.get("totalGb", existing_rs.get("totalGb", 0.0))), 1),
+                "usedGb": round(float(f_ram.get("usedGb", existing_rs.get("usedGb", 0.0))), 1),
+                "freeGb": round(float(f_ram.get("freeGb", existing_rs.get("freeGb", 0.0))), 1),
+                "usedPct": round(float(f_ram.get("usedPct", existing_rs.get("usedPct", 0.0))), 1),
+                "cacheGb": existing_rs.get("cacheGb", 0.0),
+                "committedGb": existing_rs.get("committedGb", 0.0),
+                "commitLimitGb": existing_rs.get("commitLimitGb", 0.0),
+                "swapUsedGb": existing_rs.get("swapUsedGb", 0.0),
+                "swapTotalGb": existing_rs.get("swapTotalGb", 0.0),
+                "stickCount": existing_rs.get("stickCount", len(curr.get("ram_modules", [])) or 1),
+                "speedMhz": existing_rs.get("speedMhz"),
+                "ramType": existing_rs.get("ramType")
+            }
+
+        f_disk = fast.get("disk")
+        if isinstance(f_disk, dict):
+            curr["disk_active_pct"] = round(float(f_disk.get("activityPct", 0.0)), 1)
+            curr["disk_activity_mbps"] = round(float(f_disk.get("speedMbps", 0.0)), 2)
+            curr["disk_read_mbps"] = round(float(f_disk.get("readMbps", 0.0)), 2)
+            curr["disk_write_mbps"] = round(float(f_disk.get("writeMbps", 0.0)), 2)
+
+        f_net = fast.get("network")
+        if isinstance(f_net, dict):
+            rx_k = round(float(f_net.get("rxKbps", 0.0)), 1)
+            tx_k = round(float(f_net.get("txKbps", 0.0)), 1)
+            curr["net_rx_kbps"] = rx_k
+            curr["net_tx_kbps"] = tx_k
+            curr["net_rx_peak_kbps"] = max(curr.get("net_rx_peak_kbps", 0.0), float(f_net.get("rxPeakKbps", rx_k)))
+            curr["net_tx_peak_kbps"] = max(curr.get("net_tx_peak_kbps", 0.0), float(f_net.get("txPeakKbps", tx_k)))
+            curr["net_rx_total_gb"] = round(float(f_net.get("rxTotalGb", 0.0)), 2)
+            curr["net_tx_total_gb"] = round(float(f_net.get("txTotalGb", 0.0)), 2)
+            curr["net_discards"] = int(f_net.get("discards", 0))
+            curr["net_errors"] = int(f_net.get("errors", 0))
+            curr["net_rx_unicast"] = int(f_net.get("rxUnicast", 0))
+            curr["net_tx_unicast"] = int(f_net.get("txUnicast", 0))
+
+        if fast.get("activeWindow") is not None:
+            curr["active_window"] = str(fast.get("activeWindow") or "")
+            curr["active_window_pid"] = fast.get("activeWindowPid")
+
+        if isinstance(fast.get("activeSockets"), list):
+            curr["active_sockets"] = fast.get("activeSockets")
+        if isinstance(fast.get("establishedSockets"), list):
+            curr["established_sockets"] = fast.get("establishedSockets")
+        if isinstance(fast.get("listeningSockets"), list):
+            curr["listening_sockets"] = fast.get("listeningSockets")
+
+    inv = payload.get("inventory")
+    if isinstance(inv, dict):
+        raw_cpu = inv.get("CPU")
+        raw_os = inv.get("OS")
+        raw_board = inv.get("Board")
+        raw_gpus = inv.get("GPUs")
+        raw_physical_disks = inv.get("PhysicalDisks")
+        raw_parts = inv.get("Partitions")
+        raw_mem_modules = inv.get("RAM_Modules")
+        raw_events = inv.get("Events")
+        raw_battery = inv.get("Battery")
+        uptime_sec = inv.get("UptimeSeconds")
+
+        modules, ram_summary = parse_ram_data(inv.get("RAM_Summary"), raw_cpu, raw_board, raw_mem_modules)
+        storage_disks = parse_storage_data(raw_physical_disks, raw_parts)
+        sys_specs = parse_system_specs(raw_cpu, raw_os, raw_board, uptime_sec)
+        gpu_name, gpu_vram, gpu_list, has_discrete = parse_gpu_data(raw_gpus)
+        ev_logs = parse_event_logs(raw_events)
+
+        if modules:
+            curr["ram_modules"] = modules
+        if ram_summary:
+            curr["ram_summary"] = ram_summary
+        if storage_disks:
+            curr["storage_disks"] = storage_disks
+        if sys_specs:
+            curr["system_specs"] = sys_specs
+            curr["cpu_model"] = sys_specs.get("cpuName") or curr.get("cpu_model")
+            curr["cpu_cores"] = sys_specs.get("cores")
+            curr["cpu_threads"] = sys_specs.get("threads")
+            curr["cpu_clock_mhz"] = sys_specs.get("maxClockMhz")
+        if gpu_name:
+            curr["gpu_model"] = gpu_name
+            curr["gpu_vram_gb"] = gpu_vram
+            curr["gpu_list"] = gpu_list
+            curr["has_discrete_gpu"] = has_discrete
+        if isinstance(inv.get("TopProcesses"), list):
+            curr["top_processes"] = inv.get("TopProcesses")
+        if isinstance(inv.get("CoreLoads"), list):
+            curr["core_loads"] = inv.get("CoreLoads")
+        if isinstance(inv.get("TasksSummary"), dict):
+            curr["tasks_summary"] = inv.get("TasksSummary")
+        if raw_battery:
+            curr["battery_info"] = raw_battery
+        if ev_logs:
+            curr["os_event_logs"] = ev_logs
+
+        raw_gpu_smi = inv.get("GpuSmi", [])
+        if raw_gpu_smi:
+            smi_items = raw_gpu_smi if isinstance(raw_gpu_smi, list) else [raw_gpu_smi]
+            if smi_items:
+                primary_smi = smi_items[0]
+                if primary_smi.get("TempC") is not None:
+                    curr["gpu_temp"] = primary_smi.get("TempC")
+                if primary_smi.get("PowerW") is not None:
+                    curr["gpu_power"] = primary_smi.get("PowerW")
+                if primary_smi.get("FanPct") is not None:
+                    curr["gpu_fan_pct"] = primary_smi.get("FanPct")
+
+    n_cores = curr.get("cpu_cores") or (curr.get("system_specs") or {}).get("cores") or 4
+    curr["load_avg"] = update_node_load_avg(nid, curr.get("cpu_load_pct", 0.0), n_cores)
+
+    ram_pct = (curr.get("ram_summary") or {}).get("usedPct", 0.0)
+    disk_pct = curr.get("disk_active_pct", 0.0)
+    push_timeseries_point(nid, curr.get("cpu_load_pct", 0.0), ram_pct, disk_pct, curr.get("net_rx_kbps", 0.0), curr.get("net_tx_kbps", 0.0))
+
+
 # Multi-Node Worker Pool Manager
 def sync_worker_threads():
     """Starts or keeps alive polling threads for all enabled node profiles."""
@@ -2944,6 +3158,10 @@ def sync_worker_threads():
         nid = n.get("id")
         ntype = n.get("type", "SSH_REMOTE")
         enabled = n.get("enabled", True)
+
+        if ntype == "PUSH_AGENT":
+            # Push Agent nodes push telemetry via HTTP POST (/api/agent/push); no outbound poller thread needed
+            continue
 
         is_running = nid in active_workers and active_workers[nid].is_alive()
         if enabled and not is_running:
@@ -2976,9 +3194,20 @@ def get_node_telemetry_snapshot(node_id):
     ntype = node.get("type", "SSH_REMOTE")
     data = nodes_telemetry.get(node_id, {})
 
-    connected = data.get("connected", False) if ntype == "SSH_REMOTE" else True
+    agent_last_seen_sec = None
+    last_err_val = data.get("last_error", "")
+    err_type_val = data.get("error_type", "NONE")
+    if ntype == "PUSH_AGENT":
+        connected, err_type_val, last_err_val, agent_last_seen_sec = is_push_agent_online(node, data)
+        rtt_latency = 1 if connected else 0
+    elif ntype == "SSH_REMOTE":
+        connected = data.get("connected", False)
+        rtt_latency = data.get("latency_ms", 0)
+    else:
+        connected = True
+        rtt_latency = 1
+
     hostname = data.get("host", node.get("host", platform.node() or "TARGET-NODE"))
-    rtt_latency = data.get("latency_ms", 0) if ntype == "SSH_REMOTE" else 1
 
     system_specs = data.get("system_specs", {})
     cpu_model = system_specs.get("cpuName") or data.get("cpu_model")
@@ -2994,7 +3223,10 @@ def get_node_telemetry_snapshot(node_id):
     battery_info = data.get("battery_info", {})
 
     if not connected and not cpu_model:
-        cpu_model = f"{node.get('name', 'Remote Target')} [Waiting SSH Connect]"
+        if ntype == "PUSH_AGENT":
+            cpu_model = f"{node.get('name', 'Push Agent')} [Waiting Agent]"
+        else:
+            cpu_model = f"{node.get('name', 'Remote Target')} [Waiting SSH Connect]"
 
     # Desktop vs Laptop Identification
     has_battery = battery_info.get("HasBattery", False)
@@ -3097,8 +3329,9 @@ def get_node_telemetry_snapshot(node_id):
         "connected": connected,
         "targetHost": node.get("host", ""),
         "latencyMs": rtt_latency,
-        "lastError": data.get("last_error", ""),
-        "errorType": data.get("error_type", "NONE"),
+        "agentLastSeenSec": agent_last_seen_sec,
+        "lastError": last_err_val,
+        "errorType": err_type_val,
         "errorTimestamp": data.get("error_timestamp", ""),
         "errorRaw": data.get("error_raw", ""),
         "sshConfig": {
@@ -3108,8 +3341,8 @@ def get_node_telemetry_snapshot(node_id):
             "hasPassword": bool(node.get("password")),
             "connected": connected,
             "latencyMs": rtt_latency,
-            "lastError": data.get("last_error", ""),
-            "errorType": data.get("error_type", "NONE"),
+            "lastError": last_err_val,
+            "errorType": err_type_val,
             "errorTimestamp": data.get("error_timestamp", ""),
             "errorRaw": data.get("error_raw", "")
         },
@@ -3234,30 +3467,47 @@ class HardwareDashboardHandler(http.server.SimpleHTTPRequestHandler):
         # 2. Nodes Profile Vault List (STRICT SECURITY: Zero plaintext password leak)
         if parsed.path == "/api/nodes":
             sanitized_nodes = []
+            server_lan_url = get_server_lan_url()
             for n in config.get("nodes", []):
                 nid = n.get("id")
+                ntype = n.get("type", "SSH_REMOTE")
                 telem = nodes_telemetry.get(nid, {})
+                if ntype == "PUSH_AGENT":
+                    is_conn, err_type, err_msg, seen_ago = is_push_agent_online(n, telem)
+                elif ntype == "SSH_REMOTE":
+                    is_conn = telem.get("connected", False)
+                    err_type = telem.get("error_type", "NONE")
+                    err_msg = telem.get("last_error", "")
+                    seen_ago = None
+                else:
+                    is_conn = True
+                    err_type = "NONE"
+                    err_msg = ""
+                    seen_ago = 0
                 sanitized_nodes.append({
                     "id": nid,
                     "name": n.get("name", "Device"),
-                    "type": n.get("type", "SSH_REMOTE"),
+                    "type": ntype,
                     "host": n.get("host", ""),
                     "port": n.get("port", 22),
                     "user": n.get("user", ""),
                     "hasPassword": bool(n.get("password")),
                     "maskedPassword": "••••••••" if bool(n.get("password")) else "",
+                    "agentToken": n.get("agent_token", "") if ntype == "PUSH_AGENT" else "",
+                    "lastSeenAgoSec": seen_ago,
                     "poll_interval_seconds": n.get("poll_interval_seconds", 2.0),
                     "enabled": n.get("enabled", True),
                     "isActive": nid == config.get("active_node_id"),
-                    "connected": telem.get("connected", False) if n.get("type") == "SSH_REMOTE" else True,
-                    "latencyMs": telem.get("latency_ms", 0),
+                    "connected": is_conn,
+                    "latencyMs": telem.get("latency_ms", 0) if ntype == "SSH_REMOTE" else (1 if is_conn else 0),
                     "temp": telem.get("cpu_temp"),
-                    "lastError": telem.get("last_error", ""),
-                    "errorType": telem.get("error_type", "NONE")
+                    "lastError": err_msg,
+                    "errorType": err_type
                 })
             
             payload = json.dumps({
                 "activeNodeId": config.get("active_node_id"),
+                "serverLanUrl": server_lan_url,
                 "nodes": sanitized_nodes
             }).encode("utf-8")
             self.send_response(200)
@@ -3276,7 +3526,7 @@ class HardwareDashboardHandler(http.server.SimpleHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Cache-Control")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Cache-Control, X-Agent-Token")
         self.end_headers()
 
     def do_DELETE(self):
@@ -3338,7 +3588,7 @@ class HardwareDashboardHandler(http.server.SimpleHTTPRequestHandler):
                 self.send_json_response({"status": "error", "message": str(e)}, 400)
                 return
 
-        # 2. Add / Update Node Profile in Vault
+        # 2. Add / Update Node Profile in Vault (Supports SSH_REMOTE, LOCAL_HOST, and PUSH_AGENT)
         if parsed.path in ["/api/nodes", "/api/nodes/save"]:
             length = int(self.headers.get("Content-Length", 0))
             body = self.rfile.read(length).decode("utf-8")
@@ -3346,54 +3596,141 @@ class HardwareDashboardHandler(http.server.SimpleHTTPRequestHandler):
                 req = json.loads(body)
                 node_id = req.get("id")
                 name = req.get("name", "").strip()
+                req_type = (req.get("type") or "").strip().upper()
                 host = req.get("host", "").strip()
-                port = int(req.get("port", 22))
+                port = int(req.get("port", 22) or 22)
                 user = req.get("user", "").strip()
                 password = req.get("password")  # Plaintext from HTTPS/Local modal POST
-                interval = float(req.get("poll_interval_seconds", 2.0))
+                interval = float(req.get("poll_interval_seconds", 3.0 if req_type == "PUSH_AGENT" else 2.0))
                 enabled = bool(req.get("enabled", True))
+                regen_token = bool(req.get("regenerate_token", False))
 
-                if not name or not host:
-                    self.send_json_response({"status": "error", "message": "Nama dan Host target wajib diisi"}, 400)
+                if not name:
+                    self.send_json_response({"status": "error", "message": "Nama Alias Endpoint wajib diisi"}, 400)
                     return
 
+                if req_type != "PUSH_AGENT" and not host:
+                    self.send_json_response({"status": "error", "message": "Nama dan Host target wajib diisi untuk SSH Remote"}, 400)
+                    return
+
+                saved_node = None
                 if node_id:
                     # Edit existing node
                     target = get_node_by_id(node_id)
                     if target:
                         target["name"] = name
-                        target["host"] = host
-                        target["port"] = port
-                        target["user"] = user
+                        if req_type in ["SSH_REMOTE", "PUSH_AGENT", "LOCAL_HOST"]:
+                            target["type"] = req_type
+                        ntype_final = target.get("type", "SSH_REMOTE")
+                        if ntype_final == "PUSH_AGENT":
+                            if not target.get("agent_token") or regen_token:
+                                target["agent_token"] = secrets.token_hex(16)
+                            if not target.get("host"):
+                                target["host"] = "Menunggu Agent..."
+                            target["port"] = 0
+                            target["user"] = "AGENT"
+                        else:
+                            target["host"] = host
+                            target["port"] = port
+                            target["user"] = user
+                            if password is not None and password != "":
+                                target["password"] = password  # Update password in vault
                         target["poll_interval_seconds"] = interval
                         target["enabled"] = enabled
-                        if password is not None and password != "":
-                            target["password"] = password  # Update password in vault
                         saved_id = node_id
+                        saved_node = target
                     else:
                         saved_id = node_id
                 else:
                     # Add new node profile
                     new_id = f"node_{uuid.uuid4().hex[:8]}"
-                    new_node = {
-                        "id": new_id,
-                        "name": name,
-                        "type": "LOCAL_HOST" if host in ["127.0.0.1", "localhost"] else "SSH_REMOTE",
-                        "host": host,
-                        "port": port,
-                        "user": user,
-                        "password": password or "",
-                        "key_path": "",
-                        "poll_interval_seconds": interval,
-                        "enabled": enabled
-                    }
+                    if req_type == "PUSH_AGENT":
+                        new_node = {
+                            "id": new_id,
+                            "name": name,
+                            "type": "PUSH_AGENT",
+                            "host": "Menunggu Agent...",
+                            "port": 0,
+                            "user": "AGENT",
+                            "password": "",
+                            "key_path": "",
+                            "agent_token": secrets.token_hex(16),
+                            "poll_interval_seconds": interval,
+                            "enabled": enabled
+                        }
+                    else:
+                        new_node = {
+                            "id": new_id,
+                            "name": name,
+                            "type": "LOCAL_HOST" if host in ["127.0.0.1", "localhost"] else "SSH_REMOTE",
+                            "host": host,
+                            "port": port,
+                            "user": user,
+                            "password": password or "",
+                            "key_path": "",
+                            "poll_interval_seconds": interval,
+                            "enabled": enabled
+                        }
                     config["nodes"].append(new_node)
                     config["active_node_id"] = new_id
                     saved_id = new_id
+                    saved_node = new_node
 
                 save_config()
                 sync_worker_threads()
-                self.send_json_response({"status": "success", "nodeId": saved_id, "activeNodeId": config["active_node_id"]})
+                resp_obj = {
+                    "status": "success",
+                    "nodeId": saved_id,
+                    "activeNodeId": config["active_node_id"],
+                    "serverLanUrl": get_server_lan_url()
+                }
+                if saved_node and saved_node.get("type") == "PUSH_AGENT":
+                    resp_obj["agentToken"] = saved_node.get("agent_token", "")
+                    resp_obj["type"] = "PUSH_AGENT"
+                self.send_json_response(resp_obj)
+                return
+            except Exception as e:
+                self.send_json_response({"status": "error", "message": str(e)}, 400)
+                return
+
+        # 2B. Push Agent Telemetry Ingestion Endpoint (Pre-Registered Token Auth)
+        if parsed.path == "/api/agent/push":
+            length = int(self.headers.get("Content-Length", 0))
+            if length <= 0 or length > 2 * 1024 * 1024:
+                self.send_json_response({"status": "error", "message": "Invalid payload size"}, 400)
+                return
+            try:
+                body = self.rfile.read(length).decode("utf-8", errors="replace")
+                req = json.loads(body)
+                node_id = (req.get("nodeId") or req.get("node_id") or "").strip()
+                header_token = (self.headers.get("X-Agent-Token") or "").strip()
+                req_token = header_token or (req.get("agentToken") or req.get("token") or "").strip()
+
+                if not node_id or not req_token:
+                    self.send_json_response({"status": "error", "message": "nodeId dan X-Agent-Token wajib disertakan"}, 401)
+                    return
+
+                target = get_node_by_id(node_id)
+                if not target or target.get("type") != "PUSH_AGENT":
+                    self.send_json_response({"status": "error", "message": "Node Push Agent tidak ditemukan"}, 404)
+                    return
+
+                if not target.get("enabled", True):
+                    self.send_json_response({"status": "error", "message": "Monitoring node dinonaktifkan"}, 403)
+                    return
+
+                expected_token = str(target.get("agent_token") or "")
+                if not expected_token or not hmac.compare_digest(expected_token, req_token):
+                    self.send_json_response({"status": "error", "message": "Agent Token tidak valid"}, 401)
+                    return
+
+                client_ip = self.client_address[0] if self.client_address else ""
+                ingest_push_agent_telemetry(target, req, client_ip)
+                self.send_json_response({
+                    "status": "ok",
+                    "nodeId": node_id,
+                    "interval": float(target.get("poll_interval_seconds", 3.0) or 3.0)
+                }, 200)
                 return
             except Exception as e:
                 self.send_json_response({"status": "error", "message": str(e)}, 400)

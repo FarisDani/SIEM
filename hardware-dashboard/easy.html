@@ -127,6 +127,13 @@
             </svg>
             <span>Tambah Target</span>
           </button>
+
+          <button id="btn-manage-profile" title="Edit / Lihat Token Profil Aktif" class="btn btn-ghost btn-sm p-1.5 border border-[#E5E5E3] hover:bg-[#F4F4F2]">
+            <svg class="w-3.5 h-3.5 text-[#0A0A0A]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path>
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path>
+            </svg>
+          </button>
         </div>
 
         <!-- Node Header Identity Pill & Multi-Device Access -->
@@ -564,6 +571,136 @@
       </div>
     </div>
 
+  </div>
+
+  <!-- MODAL: ADD / EDIT DEVICE PROFILE (HYBRID SSH REMOTE & WINDOWS PUSH AGENT) -->
+  <div id="device-profile-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+    <div class="card p-6 max-w-lg w-full shadow-lg space-y-4 bg-white border border-[#E5E5E3] max-h-[92vh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b border-[#E5E5E3] pb-3">
+        <div class="flex items-center space-x-2">
+          <svg class="w-4 h-4 text-[#0A0A0A]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path>
+          </svg>
+          <h3 id="modal-profile-title" class="text-sm font-bold text-[#0A0A0A]">Profil Endpoint &amp; Metode Koneksi</h3>
+        </div>
+        <button id="close-profile-modal-btn" type="button" class="text-[#888886] hover:text-[#0A0A0A] text-xl leading-none">&times;</button>
+      </div>
+
+      <form id="device-profile-form" class="space-y-3.5 text-xs">
+        <input type="hidden" id="modal-node-id" value="">
+        <input type="hidden" id="modal-node-type" value="SSH_REMOTE">
+
+        <!-- Connection Method Switcher -->
+        <div id="modal-method-selector-wrap" class="space-y-1.5">
+          <label class="form-label">Metode Monitoring:</label>
+          <div class="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#F4F4F2] border border-[#E5E5E3] font-mono text-[11px]">
+            <button type="button" id="btn-method-ssh" onclick="setProfileMethodMode('SSH_REMOTE')" class="py-1.5 px-2.5 rounded-lg font-bold bg-white text-[#0A0A0A] shadow-sm transition">
+              SSH Remote (Linux/Win)
+            </button>
+            <button type="button" id="btn-method-agent" onclick="setProfileMethodMode('PUSH_AGENT')" class="py-1.5 px-2.5 rounded-lg font-medium text-[#888886] hover:text-[#0A0A0A] transition">
+              Push Agent (Win 10/11)
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <label class="form-label">Nama Alias Endpoint:</label>
+          <input type="text" id="modal-node-name" placeholder="contoh: PC Kasir 1 / Server Ubuntu" class="form-input" required>
+        </div>
+
+        <!-- SSH-SPECIFIC FIELDS -->
+        <div id="ssh-fields-group" class="space-y-3.5">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="form-label">Alamat IP / Host Target:</label>
+              <input type="text" id="modal-node-host" placeholder="192.168.1.50" class="form-input font-mono" required>
+            </div>
+            <div>
+              <label class="form-label">Port SSH:</label>
+              <input type="number" id="modal-node-port" placeholder="22" value="22" class="form-input font-mono" required>
+            </div>
+          </div>
+
+          <div>
+            <label class="form-label">Username SSH Windows/Linux:</label>
+            <input type="text" id="modal-node-user" placeholder="contoh: acer atau ubuntu" class="form-input font-mono" required>
+          </div>
+
+          <div class="p-3 rounded-xl bg-[#F9F9F7] border border-[#E5E5E3] space-y-1.5">
+            <div class="flex items-center justify-between">
+              <label class="form-label mb-0">Password SSH:</label>
+              <span id="modal-pwd-status" class="badge badge-success text-[10px]">Baru</span>
+            </div>
+            <input type="password" id="modal-node-password" autocomplete="new-password" placeholder="•••••••• (isi jika baru / ingin ganti)" class="form-input font-mono tracking-widest select-none">
+            <p class="text-[10px] text-[#888886] italic">* Password disimpan di server Vault dan tidak dapat dilihat kembali.</p>
+          </div>
+        </div>
+
+        <!-- PUSH AGENT INFO & CREDENTIALS BOX -->
+        <div id="agent-info-hint" class="hidden p-3 rounded-xl bg-[#F9F9F7] border border-[#E5E5E3] text-[11px] text-[#4A4A48] space-y-1">
+          <div class="font-bold text-[#0A0A0A]">Mode Push Agent Windows 10 &amp; 11 (Pre-Register)</div>
+          <p>Tidak perlu IP statis, tidak perlu Python, dan tidak perlu buka port SSH di PC target. Klik <b>Simpan Profil</b> untuk membuat <b>Node ID &amp; Agent Token</b>.</p>
+        </div>
+
+        <div id="agent-credentials-box" class="hidden p-3.5 rounded-xl bg-[#F0FDF4] border border-[#BBF7D0] space-y-2.5">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] font-bold text-[#15803D] font-mono uppercase">Kredensial Push Agent (Siap Disalin)</span>
+            <button type="button" id="btn-regen-agent-token" class="text-[10px] font-mono underline text-[#166534] hover:text-[#0A0A0A]">Regenerate Token</button>
+          </div>
+          <div class="space-y-2 font-mono text-[11px]">
+            <div>
+              <span class="text-[10px] text-[#4A4A48] block mb-0.5">1. URL Server Dashboard:</span>
+              <div class="flex items-center gap-1.5">
+                <input type="text" id="modal-agent-server-url" readonly class="form-input py-1 text-[11px] font-mono bg-white flex-1 select-all">
+                <button type="button" onclick="copyEasyText(document.getElementById('modal-agent-server-url').value, this)" class="btn btn-ghost btn-sm text-[10px] border border-[#BBF7D0] bg-white">Copy</button>
+              </div>
+            </div>
+            <div>
+              <span class="text-[10px] text-[#4A4A48] block mb-0.5">2. Node ID:</span>
+              <div class="flex items-center gap-1.5">
+                <input type="text" id="modal-agent-node-id" readonly class="form-input py-1 text-[11px] font-mono bg-white flex-1 select-all">
+                <button type="button" onclick="copyEasyText(document.getElementById('modal-agent-node-id').value, this)" class="btn btn-ghost btn-sm text-[10px] border border-[#BBF7D0] bg-white">Copy</button>
+              </div>
+            </div>
+            <div>
+              <span class="text-[10px] text-[#4A4A48] block mb-0.5">3. Agent Token:</span>
+              <div class="flex items-center gap-1.5">
+                <input type="text" id="modal-agent-token" readonly class="form-input py-1 text-[11px] font-mono bg-white flex-1 select-all">
+                <button type="button" onclick="copyEasyText(document.getElementById('modal-agent-token').value, this)" class="btn btn-ghost btn-sm text-[10px] border border-[#BBF7D0] bg-white">Copy</button>
+              </div>
+            </div>
+          </div>
+          <p class="text-[10px] text-[#166534] pt-1 border-t border-[#BBF7D0]/70">
+            Jalankan <code class="font-mono font-bold">agent_windows\install_agent_1click.bat</code> di PC Windows 10/11 target, lalu masukkan 3 data di atas.
+          </p>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label id="modal-interval-label" class="form-label">Interval Polling (Detik):</label>
+            <input type="number" step="0.5" min="1" id="modal-node-interval" placeholder="2.0" value="2.0" class="form-input font-mono" required>
+          </div>
+          <div class="flex items-end pb-1">
+            <label class="flex items-center space-x-2 cursor-pointer text-[#4A4A48] font-semibold text-xs">
+              <input type="checkbox" id="modal-node-enabled" checked class="w-4 h-4 rounded text-[#0A0A0A] border-[#E5E5E3] focus:ring-0">
+              <span>Aktifkan Monitoring</span>
+            </label>
+          </div>
+        </div>
+
+        <div id="modal-profile-feedback" class="hidden text-center text-xs font-semibold py-1.5 px-2 rounded"></div>
+
+        <div class="flex items-center justify-between pt-2 border-t border-[#E5E5E3]">
+          <button type="button" id="delete-profile-btn" class="hidden btn btn-danger-ghost btn-sm">
+            Hapus Endpoint
+          </button>
+          <div class="flex items-center space-x-2 ml-auto">
+            <button type="button" id="cancel-profile-modal-btn" class="btn btn-ghost btn-sm">Batal</button>
+            <button type="submit" class="btn btn-black btn-sm">Simpan Profil</button>
+          </div>
+        </div>
+      </form>
+    </div>
   </div>
 
   <!-- SCRIPT LOGIC -->
