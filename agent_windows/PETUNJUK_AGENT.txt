@@ -2,15 +2,19 @@
         PETUNJUK PEMASANGAN SIEM PUSH AGENT (WINDOWS 10 & WINDOWS 11)
 ================================================================================
 
-Folder ini berisi Push Agent ringan khusus Windows 10 & Windows 11 (Semua Versi:
-Home, Single Language, Pro, Enterprise, 1809 s/d 25H2).
+Folder ini berisi Push Agent ringan & hardened khusus Windows 10 & Windows 11
+(Semua Versi: Home, Single Language, Pro, Enterprise, 1809 s/d 25H2) serta
+Windows Server 2016/2019/2022.
 
-Keunggulan dibanding SSH Windows:
+Keunggulan & Fitur Keamanan:
   - TIDAK perlu menginstal Python di PC target
   - TIDAK perlu mengaktifkan OpenSSH Server / membuka port di PC target
-  - AMAN dari perubahan IP otomatis (DHCP / pindah Wi-Fi)
-  - SANGAT RINGAN (1 loop PowerShell persisten, beban CPU < 1%)
-  - Membaca Active Window (aplikasi yang sedang dibuka), Suhu CPU, & Event Log
+  - AMAN dari perubahan IP otomatis (DHCP / pindah Wi-Fi) & Sleep/Wake-Up
+  - SANGAT RINGAN (interval aman >= 2 detik, beban CPU < 1-2%)
+  - Anti-Memory Drift (Scheduled Task auto-restart bersih setiap pukul 03:00)
+  - Ring Buffer 30 sampel di RAM (mencegah grafik bolong saat server restart)
+  - Folder C:\ProgramData\SIEM_Agent dikunci izinnya (icacls) dari user lain
+  - Log diagnosa otomatis di C:\ProgramData\SIEM_Agent\agent_health.log (maks 1 MB)
 
 --------------------------------------------------------------------------------
 LANGKAH 1 : PASTIKAN PORT 8088 TERBUKA DI PC SERVER DASHBOARD
@@ -23,7 +27,7 @@ LANGKAH 2 : DAFTARKAN PROFIL DI DASHBOARD (PRE-REGISTER)
 --------------------------------------------------------------------------------
 1. Buka Dashboard SIEM (Easy Mode / SIEM / Hardware NOC).
 2. Klik tombol "+ Tambah Target" / "+ Tambah Profil".
-3. Pilih metode koneksi: [ Push Agent (Windows 10/11) ].
+3. Pilih metode koneksi: [ Push Agent (Win 10/11) ].
 4. Isi Nama Alias (contoh: PC Kasir 1) lalu klik "Simpan Profil".
 5. Salin 3 informasi yang tampil di kotak Kredensial Agent:
    - URL Server Dashboard (contoh: http://192.168.1.3:8088)
@@ -31,15 +35,24 @@ LANGKAH 2 : DAFTARKAN PROFIL DI DASHBOARD (PRE-REGISTER)
    - Agent Token
 
 --------------------------------------------------------------------------------
-LANGKAH 3 : PASANG AGENT DI PC TARGET WINDOWS 10 / 11
+LANGKAH 3 : PASANG AGENT DI PC TARGET WINDOWS
 --------------------------------------------------------------------------------
 1. Salin folder "agent_windows" ini ke PC Target (via Flashdisk / Share LAN).
 2. Double-click file:
       install_agent_1click.bat
 3. Klik "Yes" saat muncul konfirmasi Administrator (UAC) - hanya 1x ini saja.
-4. Masukkan URL Server, Node ID, dan Agent Token yang tadi disalin.
-5. Selesai! Agent langsung berjalan senyap di background dan otomatis aktif
-   setiap kali user login tanpa jendela hitam CMD.
+4. Pilih Mode Target:
+   - [1] PC User / Laptop      -> Berjalan saat user login (baca Active Window)
+   - [2] Windows Server / 24x7 -> Berjalan saat boot sebagai SYSTEM (tanpa login)
+5. Masukkan URL Server, Node ID, Agent Token, dan Interval (minimal 2 detik,
+   rekomendasi 3 detik).
+6. Selesai! Agent langsung berjalan senyap di background.
+
+--------------------------------------------------------------------------------
+DIAGNOSA & TROUBLESHOOTING
+--------------------------------------------------------------------------------
+Jika status di dashboard terlihat offline, periksa file log di PC target:
+   C:\ProgramData\SIEM_Agent\agent_health.log
 
 --------------------------------------------------------------------------------
 CARA UNINSTALL (HAPUS BERSIH)
@@ -49,4 +62,3 @@ Double-click file:
 Semua Scheduled Task, proses background, dan folder C:\ProgramData\SIEM_Agent
 akan langsung dibersihkan.
 ================================================================================
-

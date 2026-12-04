@@ -2,7 +2,7 @@
 title SIEM Push Agent Installer (Windows 10 & 11)
 color 0b
 
-:: 1. Auto-Elevate ke Administrator (1x saja untuk mendaftarkan Scheduled Task Highest)
+:: 1. Auto-Elevate ke Administrator (1x saja untuk mendaftarkan Scheduled Task & ACL)
 net session >nul 2>&1
 if %errorlevel% neq 0 (
     echo [*] Meminta hak Administrator untuk memasang SIEM Push Agent...
@@ -19,8 +19,23 @@ echo ===========================================================================
 echo        SIEM TELEMETRY PUSH AGENT - INSTALLER 1-KLIK (WINDOWS 10 / 11)
 echo ============================================================================
 echo.
-echo Mode       : Pre-Register (Cara A) - Berjalan Senyap Saat User Login
+echo Mode       : Pre-Register (Cara A) - Hardened & Ringan
 echo Kebutuhan  : TIDAK perlu Python, TIDAK perlu buka port SSH / Firewall target
+echo.
+echo Pilih Tipe Perangkat Target:
+echo   [1] PC User / Laptop       (Berjalan saat User Login - baca Active Window)
+echo   [2] Windows Server / 24x7  (Berjalan saat Boot / SYSTEM - tanpa perlu login)
+echo.
+
+:ASK_MODE
+set "INSTALL_MODE=1"
+set /p "INSTALL_MODE=Pilih Mode [1 / 2] (tekan Enter untuk default 1): "
+if "%INSTALL_MODE%"=="" set "INSTALL_MODE=1"
+if not "%INSTALL_MODE%"=="1" if not "%INSTALL_MODE%"=="2" (
+    echo    [!] Pilihan tidak valid. Masukkan 1 atau 2.
+    goto ASK_MODE
+)
+
 echo.
 echo Silakan salin 3 data berikut dari Modal Profil Dashboard SIEM Anda:
 echo ----------------------------------------------------------------------------
@@ -51,8 +66,12 @@ if "%AGENT_TOKEN%"=="" (
 )
 
 set "INTERVAL_SEC=3"
-set /p "INTERVAL_SEC=4. Interval Kirim Detik (tekan Enter untuk default 3)  : "
+set /p "INTERVAL_SEC=4. Interval Kirim Detik (minimal 2, Enter untuk default 3) : "
 if "%INTERVAL_SEC%"=="" set "INTERVAL_SEC=3"
+
+:: Validasi batas minimum interval aman (>= 2 detik agar CPU target tetap < 2%)
+for /f "usebackq delims=" %%I in (`powershell -NoProfile -Command "$v=3.0; if ([double]::TryParse('%INTERVAL_SEC%', [ref]$v)) { if ($v -lt 2.0) { $v = 2.0 } } else { $v = 3.0 }; [string]$v"`) do set "INTERVAL_SEC=%%I"
+echo    [*] Interval aman ditetapkan: %INTERVAL_SEC% detik
 
 echo.
 echo [*] Menghentikan proses agent lama (jika ada)...
@@ -72,7 +91,14 @@ if not exist "%INSTALL_DIR%\siem_push_agent.ps1" (
 )
 
 echo [*] Menyimpan konfigurasi ke %INSTALL_DIR%\agent_config.json ...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$cfg = [PSCustomObject]@{ serverUrl = $env:SERVER_URL.Trim().TrimEnd('/'); nodeId = $env:NODE_ID.Trim(); agentToken = $env:AGENT_TOKEN.Trim(); intervalSeconds = [double]$env:INTERVAL_SEC }; $cfg | ConvertTo-Json | Set-Content -Path '%INSTALL_DIR%\agent_config.json' -Encoding UTF8"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$cfg = [PSCustomObject]@{ serverUrl = $env:SERVER_URL.Trim().TrimEnd('/'); nodeId = $env:NODE_ID.Trim(); agentToken = $env:AGENT_TOKEN.Trim(); intervalSeconds = [double]$env:INTERVAL_SEC; mode = $env:INSTALL_MODE }; $cfg | ConvertTo-Json | Set-Content -Path '%INSTALL_DIR%\agent_config.json' -Encoding UTF8"
+
+echo [*] Mengunci izin keamanan folder %INSTALL_DIR% (icacls)...
+icacls "%INSTALL_DIR%" /inheritance:r >nul 2>&1
+icacls "%INSTALL_DIR%" /grant:r "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F" >nul 2>&1
+if "%INSTALL_MODE%"=="1" (
+    icacls "%INSTALL_DIR%" /grant "%USERDOMAIN%\%USERNAME%:(OI)(CI)M" >nul 2>&1
+)
 
 echo.
 echo [*] Menguji koneksi ke server %SERVER_URL% ...
@@ -95,14 +121,20 @@ if %errorlevel% neq 0 (
 )
 
 echo.
-echo [*] Mendaftarkan Scheduled Task "%TASK_NAME%" (Auto-Start Saat User Login)...
+echo [*] Mendaftarkan Scheduled Task "%TASK_NAME%" (Auto-Restart Harian 03:00 + Recovery)...
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-    "$user = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name; " ^
     "$action = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument '\"%INSTALL_DIR%\run_agent_silent.vbs\"'; " ^
-    "$trigger = New-ScheduledTaskTrigger -AtLogOn -User $user; " ^
-    "$principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest; " ^
-    "$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Days 0) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1); " ^
-    "Register-ScheduledTask -TaskName '%TASK_NAME%' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null"
+    "$dailyRestart = New-ScheduledTaskTrigger -Daily -At '03:00'; " ^
+    "if ($env:INSTALL_MODE -eq '2') { " ^
+    "  $bootTrig = New-ScheduledTaskTrigger -AtStartup; " ^
+    "  $principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\SYSTEM' -LogonType ServiceAccount -RunLevel Highest; " ^
+    "} else { " ^
+    "  $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name; " ^
+    "  $bootTrig = New-ScheduledTaskTrigger -AtLogOn -User $user; " ^
+    "  $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest; " ^
+    "} " ^
+    "$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances StopExisting -ExecutionTimeLimit (New-TimeSpan -Days 0) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1); " ^
+    "Register-ScheduledTask -TaskName '%TASK_NAME%' -Action $action -Trigger @($bootTrig, $dailyRestart) -Principal $principal -Settings $settings -Force | Out-Null"
 
 if %errorlevel% neq 0 (
     color 0c
@@ -118,11 +150,16 @@ echo.
 echo ============================================================================
 echo                    INSTALASI SIEM PUSH AGENT SELESAI!
 echo ============================================================================
-echo  - Lokasi Instalasi : %INSTALL_DIR%
-echo  - Scheduled Task   : %TASK_NAME% (Aktif otomatis setiap login)
-echo  - Status           : Sedang berjalan senyap di background (tanpa jendela CMD)
+echo  - Lokasi Instalasi : %INSTALL_DIR% (Terkunci ACL)
+if "%INSTALL_MODE%"=="2" (
+    echo  - Mode Task        : Windows Server ^(At Startup / SYSTEM - tanpa login^)
+) else (
+    echo  - Mode Task        : PC User / Laptop ^(At Log On - baca Active Window^)
+)
+echo  - Interval Aman    : %INTERVAL_SEC% detik
+echo  - Auto-Restart     : Setiap hari pukul 03:00 ^(cegah memory drift^)
+echo  - Log Diagnosa     : %INSTALL_DIR%\agent_health.log ^(maks 1 MB^)
 echo  - Cek di Dashboard : Status node akan berubah menjadi [AGENT LIVE]
 echo ============================================================================
 echo.
 pause
-

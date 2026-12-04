@@ -67,7 +67,8 @@ if (-not $DryRun) {
     $serverUrl = ([string]$cfg.serverUrl).Trim().TrimEnd('/')
     $nodeId = ([string]$cfg.nodeId).Trim()
     $agentToken = ([string]$cfg.agentToken).Trim()
-    $intervalSec = if ($cfg.intervalSeconds -and [double]$cfg.intervalSeconds -ge 1.0) { [double]$cfg.intervalSeconds } else { 3.0 }
+    $rawInterval = if ($cfg.intervalSeconds) { [double]$cfg.intervalSeconds } else { 3.0 }
+    $intervalSec = if ($rawInterval -ge 2.0) { $rawInterval } else { 2.0 }
 
     if (-not $serverUrl -or -not $nodeId -or -not $agentToken) {
         Write-Error "[SIEM Agent] serverUrl, nodeId, and agentToken are required in $ConfigPath"
@@ -82,6 +83,66 @@ if (-not $DryRun) {
 
 $endpointUrl = "$serverUrl/api/agent/push"
 $hostName = $env:COMPUTERNAME
+$logDir = if (-not $DryRun -and $ConfigPath) { Split-Path -Parent $ConfigPath } else { "" }
+$healthLogPath = if ($logDir) { Join-Path $logDir "agent_health.log" } else { "" }
+
+# Helper: Rolling Diagnostic Logger (Max 1 MB)
+function Write-AgentLog {
+    param(
+        [string]$Level,
+        [string]$Message
+    )
+    if ($DryRun -or -not $healthLogPath) { return }
+    try {
+        if (Test-Path $healthLogPath) {
+            $fInfo = Get-Item $healthLogPath -ErrorAction SilentlyContinue
+            if ($fInfo -and $fInfo.Length -ge 1048576) {
+                $tailLines = Get-Content -Path $healthLogPath -Tail 500 -Encoding UTF8 -ErrorAction SilentlyContinue
+                $tailLines | Set-Content -Path $healthLogPath -Encoding UTF8 -ErrorAction SilentlyContinue
+            }
+        }
+        $line = "[{0}] [{1}] {2}" -f (Get-Date).ToString("yyyy-MM-dd HH:mm:ss"), $Level, $Message
+        Add-Content -Path $healthLogPath -Value $line -Encoding UTF8 -ErrorAction SilentlyContinue
+    } catch {}
+}
+
+# Helper: Resilient HTTP POST with Connection: Close (Sleep/Wi-Fi safe)
+function Send-AgentPayload {
+    param(
+        [string]$JsonBody
+    )
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($JsonBody)
+    $req = [System.Net.HttpWebRequest]::Create($endpointUrl)
+    $req.Method = "POST"
+    $req.ContentType = "application/json; charset=utf-8"
+    $req.ContentLength = $bytes.Length
+    $req.Timeout = 4000
+    $req.ReadWriteTimeout = 4000
+    $req.KeepAlive = $false
+    $req.Headers.Add("X-Agent-Token", $agentToken)
+
+    $reqStream = $null
+    $resp = $null
+    $reader = $null
+    try {
+        $reqStream = $req.GetRequestStream()
+        $reqStream.Write($bytes, 0, $bytes.Length)
+        $reqStream.Close()
+        $reqStream = $null
+
+        $resp = $req.GetResponse()
+        $reader = New-Object System.IO.StreamReader($resp.GetResponseStream(), [System.Text.Encoding]::UTF8)
+        $respText = $reader.ReadToEnd()
+        if ($respText) {
+            return ($respText | ConvertFrom-Json)
+        }
+        return $null
+    } finally {
+        if ($reader) { try { $reader.Dispose() } catch {} }
+        if ($resp) { try { $resp.Close() } catch {} }
+        if ($reqStream) { try { $reqStream.Dispose() } catch {} }
+    }
+}
 
 # Helper: Detect primary LAN IPv4 address
 function Get-LocalLanIP {
@@ -688,9 +749,19 @@ function Collect-FullInventory {
 # ==============================================================================
 $cycle = 0
 $inventoryEveryCycles = [math]::Max(1, [int][math]::Round(60.0 / $intervalSec))
+$maxBufferSize = 30
+$ringBuffer = New-Object System.Collections.Generic.Queue[string]
+$wasConnected = $false
+$hasConnectedOnce = $false
+$consecutiveFailures = 0
+
+if (-not $TestOnce -and -not $DryRun) {
+    Write-AgentLog -Level "INFO" -Message "Agent started (Node=$nodeId, Server=$endpointUrl, Interval=${intervalSec}s)"
+}
 
 while ($true) {
     $loopStart = Get-Date
+    $currentJson = $null
     try {
         $fast = Collect-FastTelemetry
         $inv = $null
@@ -708,21 +779,44 @@ while ($true) {
             inventory = $inv
         }
 
-        $jsonBody = $payloadObj | ConvertTo-Json -Depth 6 -Compress
+        $currentJson = $payloadObj | ConvertTo-Json -Depth 6 -Compress
 
         if ($DryRun) {
-            Write-Output $jsonBody
+            Write-Output $currentJson
             exit 0
         }
 
-        $headers = @{ "X-Agent-Token" = $agentToken }
-        $resp = Invoke-RestMethod -Uri $endpointUrl -Method Post -Headers $headers -Body ([System.Text.Encoding]::UTF8.GetBytes($jsonBody)) -ContentType "application/json; charset=utf-8" -TimeoutSec 5 -ErrorAction Stop
+        # Flush buffered snapshots first if server was previously unreachable
+        if ($ringBuffer.Count -gt 0 -and -not $TestOnce) {
+            $flushed = 0
+            while ($ringBuffer.Count -gt 0) {
+                $queuedJson = $ringBuffer.Peek()
+                $null = Send-AgentPayload -JsonBody $queuedJson
+                $null = $ringBuffer.Dequeue()
+                $flushed++
+            }
+            if ($flushed -gt 0) {
+                Write-AgentLog -Level "INFO" -Message "Flushed $flushed buffered snapshot(s) after reconnect"
+            }
+        }
 
-        if ($resp -and $resp.interval -and [double]$resp.interval -ge 1.0) {
-            $newInt = [double]$resp.interval
+        $resp = Send-AgentPayload -JsonBody $currentJson
+
+        if (-not $hasConnectedOnce -and -not $TestOnce) {
+            $hasConnectedOnce = $true
+            Write-AgentLog -Level "INFO" -Message "First telemetry push accepted by server ($endpointUrl)"
+        } elseif (-not $wasConnected -and $consecutiveFailures -gt 0 -and -not $TestOnce) {
+            Write-AgentLog -Level "INFO" -Message "Reconnected to server after $consecutiveFailures failed attempt(s)"
+        }
+        $wasConnected = $true
+        $consecutiveFailures = 0
+
+        if ($resp -and $resp.interval) {
+            $newInt = [math]::Max(2.0, [double]$resp.interval)
             if ($newInt -ne $intervalSec) {
                 $intervalSec = $newInt
                 $inventoryEveryCycles = [math]::Max(1, [int][math]::Round(60.0 / $intervalSec))
+                Write-AgentLog -Level "INFO" -Message "Interval updated by server policy to ${intervalSec}s"
             }
         }
 
@@ -735,7 +829,19 @@ while ($true) {
             Write-Error "FAILED: $($_.Exception.Message)"
             exit 2
         }
-        # Silent resilience on background disconnect; retry next cycle
+        $consecutiveFailures++
+        if ($wasConnected -or $consecutiveFailures -eq 1 -or ($consecutiveFailures % 20) -eq 0) {
+            Write-AgentLog -Level "WARN" -Message "Push failed (attempt #$consecutiveFailures): $($_.Exception.Message)"
+        }
+        $wasConnected = $false
+
+        # Buffer current snapshot in RAM (max 30 items)
+        if ($currentJson) {
+            while ($ringBuffer.Count -ge $maxBufferSize) {
+                $null = $ringBuffer.Dequeue()
+            }
+            $ringBuffer.Enqueue($currentJson)
+        }
     }
 
     $cycle++
