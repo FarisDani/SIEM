@@ -32,6 +32,7 @@ import hashlib
 import re
 import csv
 import io
+import gzip
 
 # Ensure UTF-8 console output on Windows
 if hasattr(sys.stdout, 'reconfigure'):
@@ -3532,7 +3533,7 @@ class HardwareDashboardHandler(http.server.SimpleHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Cache-Control, X-Agent-Token")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Content-Encoding, Cache-Control, X-Agent-Token")
         self.end_headers()
 
     def do_DELETE(self):
@@ -3591,6 +3592,7 @@ class HardwareDashboardHandler(http.server.SimpleHTTPRequestHandler):
                     self.send_json_response({"status": "success", "activeNodeId": target_id})
                     return
             except Exception as e:
+                print(f"[AGENT-ERR] ce={self.headers.get('Content-Encoding')} len={length} err={e}", flush=True)
                 self.send_json_response({"status": "error", "message": str(e)}, 400)
                 return
 
@@ -3696,6 +3698,7 @@ class HardwareDashboardHandler(http.server.SimpleHTTPRequestHandler):
                 self.send_json_response(resp_obj)
                 return
             except Exception as e:
+                print(f"[AGENT-ERR] ce={self.headers.get('Content-Encoding')} len={length} err={e}", flush=True)
                 self.send_json_response({"status": "error", "message": str(e)}, 400)
                 return
 
@@ -3706,7 +3709,10 @@ class HardwareDashboardHandler(http.server.SimpleHTTPRequestHandler):
                 self.send_json_response({"status": "error", "message": "Invalid payload size"}, 400)
                 return
             try:
-                body = self.rfile.read(length).decode("utf-8", errors="replace")
+                raw_bytes = self.rfile.read(length)
+                if (self.headers.get("Content-Encoding") or "").strip().lower() == "gzip":
+                    raw_bytes = gzip.decompress(raw_bytes)
+                body = raw_bytes.decode("utf-8", errors="replace")
                 req = json.loads(body)
                 node_id = (req.get("nodeId") or req.get("node_id") or "").strip()
                 header_token = (self.headers.get("X-Agent-Token") or "").strip()
@@ -3731,6 +3737,7 @@ class HardwareDashboardHandler(http.server.SimpleHTTPRequestHandler):
                     return
 
                 client_ip = self.client_address[0] if self.client_address else ""
+                print(f"[AGENT-PUSH] {client_ip} -> {node_id} (bytes={length}, inv={bool(req.get('inventory'))})", flush=True)
                 ingest_push_agent_telemetry(target, req, client_ip)
                 self.send_json_response({
                     "status": "ok",
@@ -3739,6 +3746,7 @@ class HardwareDashboardHandler(http.server.SimpleHTTPRequestHandler):
                 }, 200)
                 return
             except Exception as e:
+                print(f"[AGENT-ERR] ce={self.headers.get('Content-Encoding')} len={length} err={e}", flush=True)
                 self.send_json_response({"status": "error", "message": str(e)}, 400)
                 return
 
@@ -3786,6 +3794,7 @@ class HardwareDashboardHandler(http.server.SimpleHTTPRequestHandler):
                 self.send_json_response({"status": "success", "simulationMode": sim_mode})
                 return
             except Exception as e:
+                print(f"[AGENT-ERR] ce={self.headers.get('Content-Encoding')} len={length} err={e}", flush=True)
                 self.send_json_response({"status": "error", "message": str(e)}, 400)
                 return
 

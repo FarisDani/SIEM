@@ -79,7 +79,7 @@
       "id": "node_1e5b5b06",
       "name": "pc diki agent",
       "type": "PUSH_AGENT",
-      "host": "Menunggu Agent...",
+      "host": "192.168.27.202",
       "port": 0,
       "user": "AGENT",
       "password": "",

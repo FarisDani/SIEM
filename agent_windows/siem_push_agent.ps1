@@ -107,12 +107,19 @@ function Write-AgentLog {
     } catch {}
 }
 
-# Helper: Resilient HTTP POST with Connection: Close (Sleep/Wi-Fi safe)
+# Helper: Resilient HTTP POST with GZIP compression & Connection: Close
 function Send-AgentPayload {
     param(
         [string]$JsonBody
     )
-    $bytes = [System.Text.Encoding]::UTF8.GetBytes($JsonBody)
+    $rawBytes = [System.Text.Encoding]::UTF8.GetBytes($JsonBody)
+    $ms = New-Object System.IO.MemoryStream
+    $gz = New-Object System.IO.Compression.GzipStream($ms, [System.IO.Compression.CompressionMode]::Compress, $true)
+    $gz.Write($rawBytes, 0, $rawBytes.Length)
+    $gz.Close()
+    $bytes = $ms.ToArray()
+    $ms.Dispose()
+
     $req = [System.Net.HttpWebRequest]::Create($endpointUrl)
     $req.Method = "POST"
     $req.ContentType = "application/json; charset=utf-8"
@@ -120,6 +127,7 @@ function Send-AgentPayload {
     $req.Timeout = 10000
     $req.ReadWriteTimeout = 10000
     $req.KeepAlive = $false
+    $req.Headers.Add("Content-Encoding", "gzip")
     $req.Headers.Add("X-Agent-Token", $agentToken)
 
     $reqStream = $null
@@ -844,12 +852,14 @@ while ($true) {
         }
         $wasConnected = $false
 
-        # Buffer current snapshot in RAM (max 30 items)
-        if ($currentJson) {
+        # Buffer fast snapshot only in RAM (max 30 items) so large inventory never stalls reconnect
+        if ($payloadObj) {
+            $payloadObj.inventory = $null
+            $fastOnlyJson = $payloadObj | ConvertTo-Json -Depth 6 -Compress
             while ($ringBuffer.Count -ge $maxBufferSize) {
                 $null = $ringBuffer.Dequeue()
             }
-            $ringBuffer.Enqueue($currentJson)
+            $ringBuffer.Enqueue($fastOnlyJson)
         }
     }
 
