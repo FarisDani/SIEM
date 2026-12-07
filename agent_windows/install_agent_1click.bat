@@ -124,7 +124,7 @@ echo.
 echo [*] Mendaftarkan Scheduled Task "%TASK_NAME%" (Auto-Restart Harian 03:00 + Recovery)...
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "$action = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument '\"%INSTALL_DIR%\run_agent_silent.vbs\"'; " ^
-    "$dailyRestart = New-ScheduledTaskTrigger -Daily -At '03:00'; " ^
+    "$dailyRestart = New-ScheduledTaskTrigger -Daily -At '03:01'; " ^
     "if ($env:INSTALL_MODE -eq '2') { " ^
     "  $bootTrig = New-ScheduledTaskTrigger -AtStartup; " ^
     "  $principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\SYSTEM' -LogonType ServiceAccount -RunLevel Highest; " ^
@@ -133,7 +133,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "  $bootTrig = New-ScheduledTaskTrigger -AtLogOn -User $user; " ^
     "  $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest; " ^
     "} " ^
-    "$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances StopExisting -ExecutionTimeLimit (New-TimeSpan -Days 0) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1); " ^
+    "$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Days 0) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1); " ^
     "Register-ScheduledTask -TaskName '%TASK_NAME%' -Action $action -Trigger @($bootTrig, $dailyRestart) -Principal $principal -Settings $settings -Force | Out-Null"
 
 if %errorlevel% neq 0 (

@@ -755,12 +755,17 @@ $wasConnected = $false
 $hasConnectedOnce = $false
 $consecutiveFailures = 0
 
+$agentStartTime = Get-Date
 if (-not $TestOnce -and -not $DryRun) {
     Write-AgentLog -Level "INFO" -Message "Agent started (Node=$nodeId, Server=$endpointUrl, Interval=${intervalSec}s)"
 }
 
 while ($true) {
     $loopStart = Get-Date
+    if (-not $TestOnce -and -not $DryRun -and $loopStart.Hour -eq 3 -and $loopStart.Minute -eq 0 -and (($loopStart - $agentStartTime).TotalMinutes -ge 60)) {
+        Write-AgentLog -Level "INFO" -Message "Daily 03:00 maintenance exit for clean memory refresh"
+        exit 0
+    }
     $currentJson = $null
     try {
         $fast = Collect-FastTelemetry
@@ -826,7 +831,7 @@ while ($true) {
         }
     } catch {
         if ($TestOnce) {
-            Write-Error "FAILED: $($_.Exception.Message)"
+            Write-Host "FAILED: $($_.Exception.Message)" -ForegroundColor Red
             exit 2
         }
         $consecutiveFailures++

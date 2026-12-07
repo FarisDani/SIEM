@@ -1,5 +1,5 @@
 {
-  "active_node_id": "node_1d643757",
+  "active_node_id": "node_1e5b5b06",
   "source_mode": "SSH_REMOTE",
   "nodes": [
     {
@@ -73,6 +73,19 @@
       "key_path": "",
       "agent_token": "5a5052c9dd642574694c1bf1c858232d",
       "poll_interval_seconds": 1.0,
+      "enabled": true
+    },
+    {
+      "id": "node_1e5b5b06",
+      "name": "pc diki agent",
+      "type": "PUSH_AGENT",
+      "host": "Menunggu Agent...",
+      "port": 0,
+      "user": "AGENT",
+      "password": "",
+      "key_path": "",
+      "agent_token": "e9bc4212df6632017c95a6531f4cc8f5",
+      "poll_interval_seconds": 2.0,
       "enabled": true
     }
   ],
