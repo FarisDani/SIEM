@@ -15,6 +15,7 @@ param(
 
 $ErrorActionPreference = "SilentlyContinue"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls11 -bor [Net.SecurityProtocolType]::Tls
+[Net.ServicePointManager]::Expect100Continue = $false
 
 # Win32 API for accurate Foreground Active Window detection in User Session
 if (-not ("SiemWin32Window" -as [type])) {
@@ -116,8 +117,8 @@ function Send-AgentPayload {
     $req.Method = "POST"
     $req.ContentType = "application/json; charset=utf-8"
     $req.ContentLength = $bytes.Length
-    $req.Timeout = 4000
-    $req.ReadWriteTimeout = 4000
+    $req.Timeout = 10000
+    $req.ReadWriteTimeout = 10000
     $req.KeepAlive = $false
     $req.Headers.Add("X-Agent-Token", $agentToken)
 
@@ -137,6 +138,9 @@ function Send-AgentPayload {
             return ($respText | ConvertFrom-Json)
         }
         return $null
+    } catch {
+        try { $req.Abort() } catch {}
+        throw
     } finally {
         if ($reader) { try { $reader.Dispose() } catch {} }
         if ($resp) { try { $resp.Close() } catch {} }

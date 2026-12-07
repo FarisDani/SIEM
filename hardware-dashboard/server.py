@@ -3430,8 +3430,14 @@ def get_node_telemetry_snapshot(node_id):
     }
 
 class HardwareDashboardHandler(http.server.SimpleHTTPRequestHandler):
+    timeout = 15
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=DIRECTORY, **kwargs)
+
+    def address_string(self):
+        # Avoid blocking reverse-DNS lookup (socket.getfqdn) on LAN requests
+        return self.client_address[0] if self.client_address else "0.0.0.0"
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
@@ -3796,6 +3802,8 @@ class HardwareDashboardHandler(http.server.SimpleHTTPRequestHandler):
 
 class ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
+    allow_reuse_address = True
+    request_queue_size = 64
 
 def run_server():
     server_address = ("0.0.0.0", PORT)
