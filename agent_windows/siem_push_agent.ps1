@@ -16,6 +16,7 @@ param(
 $ErrorActionPreference = "SilentlyContinue"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls11 -bor [Net.SecurityProtocolType]::Tls
 [Net.ServicePointManager]::Expect100Continue = $false
+[Net.WebRequest]::DefaultWebProxy = $null
 
 # Win32 API for accurate Foreground Active Window detection in User Session
 if (-not ("SiemWin32Window" -as [type])) {
@@ -107,7 +108,7 @@ function Write-AgentLog {
     } catch {}
 }
 
-# Helper: Resilient HTTP POST with GZIP compression & Connection: Close
+# Helper: Fast HTTP POST via Invoke-RestMethod with GZIP compression
 function Send-AgentPayload {
     param(
         [string]$JsonBody
@@ -120,41 +121,11 @@ function Send-AgentPayload {
     $bytes = $ms.ToArray()
     $ms.Dispose()
 
-    $req = [System.Net.HttpWebRequest]::Create($endpointUrl)
-    $req.Proxy = $null
-    $req.Method = "POST"
-    $req.ContentType = "application/json; charset=utf-8"
-    $req.ContentLength = $bytes.Length
-    $req.Timeout = 10000
-    $req.ReadWriteTimeout = 10000
-    $req.KeepAlive = $false
-    $req.Headers.Add("Content-Encoding", "gzip")
-    $req.Headers.Add("X-Agent-Token", $agentToken)
-
-    $reqStream = $null
-    $resp = $null
-    $reader = $null
-    try {
-        $reqStream = $req.GetRequestStream()
-        $reqStream.Write($bytes, 0, $bytes.Length)
-        $reqStream.Close()
-        $reqStream = $null
-
-        $resp = $req.GetResponse()
-        $reader = New-Object System.IO.StreamReader($resp.GetResponseStream(), [System.Text.Encoding]::UTF8)
-        $respText = $reader.ReadToEnd()
-        if ($respText) {
-            return ($respText | ConvertFrom-Json)
-        }
-        return $null
-    } catch {
-        try { $req.Abort() } catch {}
-        throw
-    } finally {
-        if ($reader) { try { $reader.Dispose() } catch {} }
-        if ($resp) { try { $resp.Close() } catch {} }
-        if ($reqStream) { try { $reqStream.Dispose() } catch {} }
+    $headers = @{
+        "X-Agent-Token" = $agentToken
+        "Content-Encoding" = "gzip"
     }
+    return Invoke-RestMethod -Uri $endpointUrl -Method Post -Headers $headers -Body $bytes -ContentType "application/json; charset=utf-8" -TimeoutSec 5 -ErrorAction Stop
 }
 
 # Helper: Detect primary LAN IPv4 address
