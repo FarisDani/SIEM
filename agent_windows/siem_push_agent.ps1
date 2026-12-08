@@ -121,6 +121,7 @@ function Send-AgentPayload {
     $ms.Dispose()
 
     $req = [System.Net.HttpWebRequest]::Create($endpointUrl)
+    $req.Proxy = $null
     $req.Method = "POST"
     $req.ContentType = "application/json; charset=utf-8"
     $req.ContentLength = $bytes.Length
@@ -761,8 +762,6 @@ function Collect-FullInventory {
 # ==============================================================================
 $cycle = 0
 $inventoryEveryCycles = [math]::Max(1, [int][math]::Round(60.0 / $intervalSec))
-$maxBufferSize = 30
-$ringBuffer = New-Object System.Collections.Generic.Queue[string]
 $wasConnected = $false
 $hasConnectedOnce = $false
 $consecutiveFailures = 0
@@ -803,20 +802,6 @@ while ($true) {
             exit 0
         }
 
-        # Flush buffered snapshots first if server was previously unreachable
-        if ($ringBuffer.Count -gt 0 -and -not $TestOnce) {
-            $flushed = 0
-            while ($ringBuffer.Count -gt 0) {
-                $queuedJson = $ringBuffer.Peek()
-                $null = Send-AgentPayload -JsonBody $queuedJson
-                $null = $ringBuffer.Dequeue()
-                $flushed++
-            }
-            if ($flushed -gt 0) {
-                Write-AgentLog -Level "INFO" -Message "Flushed $flushed buffered snapshot(s) after reconnect"
-            }
-        }
-
         $resp = Send-AgentPayload -JsonBody $currentJson
 
         if (-not $hasConnectedOnce -and -not $TestOnce) {
@@ -851,16 +836,6 @@ while ($true) {
             Write-AgentLog -Level "WARN" -Message "Push failed (attempt #$consecutiveFailures): $($_.Exception.Message)"
         }
         $wasConnected = $false
-
-        # Buffer fast snapshot only in RAM (max 30 items) so large inventory never stalls reconnect
-        if ($payloadObj) {
-            $payloadObj.inventory = $null
-            $fastOnlyJson = $payloadObj | ConvertTo-Json -Depth 6 -Compress
-            while ($ringBuffer.Count -ge $maxBufferSize) {
-                $null = $ringBuffer.Dequeue()
-            }
-            $ringBuffer.Enqueue($fastOnlyJson)
-        }
     }
 
     $cycle++

@@ -66,13 +66,13 @@
       "id": "node_1d643757",
       "name": "acer",
       "type": "PUSH_AGENT",
-      "host": "172.16.3.215",
+      "host": "172.16.3.249",
       "port": 0,
       "user": "AGENT",
       "password": "",
       "key_path": "",
       "agent_token": "5a5052c9dd642574694c1bf1c858232d",
-      "poll_interval_seconds": 1.0,
+      "poll_interval_seconds": 2.0,
       "enabled": true
     },
     {
