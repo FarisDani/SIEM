@@ -175,14 +175,23 @@ function Get-ForegroundWindowInfo {
     return $res
 }
 
-# Helper: Collect Fast Metrics (runs every cycle ~3s)
+# Helper: Collect Fast Metrics (runs every cycle ~2-3s, target < 1.2s)
 $script:prevNetRx = $null
 $script:prevNetTx = $null
 $script:prevNetTime = $null
 $script:peakRxKbps = 0.0
 $script:peakTxKbps = 0.0
+$script:lastCpuTemp = $null
+$script:lastTempCheckTs = 0.0
+$script:lastAcpiFailTs = 0.0
+$script:cachedLanIp = $null
+$script:lastLanIpTs = 0.0
+$script:lastFastTimings = @{}
 
 function Collect-FastTelemetry {
+    $swAll = [System.Diagnostics.Stopwatch]::StartNew()
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+
     # 1. CPU Load + Disk Activity/Read/Write via single Get-Counter batch
     $cpuLoad = 0.0
     $diskMbps = 0.0
@@ -217,33 +226,44 @@ function Collect-FastTelemetry {
             }
         } catch {}
     }
+    $tCounters = [math]::Round($sw.Elapsed.TotalSeconds, 2)
+    $sw.Restart()
 
-    # 2. CPU Temp via Thermal Zone Counter or MSAcpi_ThermalZoneTemperature
-    $cpuTemp = $null
-    try {
-        $tzc = (Get-Counter '\Thermal Zone Information(*)\Temperature' -ErrorAction SilentlyContinue).CounterSamples
-        if ($tzc) {
-            $validTemps = @()
-            foreach ($t in $tzc) {
-                $deg = [math]::Round([double]$t.CookedValue - 273.15, 1)
-                if ($deg -ge 24.0 -and $deg -le 115.0) { $validTemps += $deg }
-            }
-            if ($validTemps.Count -gt 0) { $cpuTemp = ($validTemps | Measure-Object -Maximum).Maximum }
-        }
-    } catch {}
-    if ($null -eq $cpuTemp) {
+    # 2. CPU Temp (polled every 15s to save an extra Get-Counter call each cycle; 60s ACPI cooldown)
+    $nowUnix = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    if (($nowUnix - $script:lastTempCheckTs) -ge 15 -or $null -eq $script:lastCpuTemp) {
+        $script:lastTempCheckTs = $nowUnix
+        $newTemp = $null
         try {
-            $acpi = Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction SilentlyContinue
-            if ($acpi) {
-                $validAcpi = @()
-                foreach ($a in $acpi) {
-                    $deg = [math]::Round(([double]$a.CurrentTemperature / 10.0) - 273.15, 1)
-                    if ($deg -ge 24.0 -and $deg -le 115.0) { $validAcpi += $deg }
+            $tzc = (Get-Counter '\Thermal Zone Information(*)\Temperature' -ErrorAction SilentlyContinue).CounterSamples
+            if ($tzc) {
+                $validTemps = @()
+                foreach ($t in $tzc) {
+                    $deg = [math]::Round([double]$t.CookedValue - 273.15, 1)
+                    if ($deg -ge 24.0 -and $deg -le 115.0) { $validTemps += $deg }
                 }
-                if ($validAcpi.Count -gt 0) { $cpuTemp = ($validAcpi | Measure-Object -Maximum).Maximum }
+                if ($validTemps.Count -gt 0) { $newTemp = ($validTemps | Measure-Object -Maximum).Maximum }
             }
         } catch {}
+        if ($null -eq $newTemp -and ($nowUnix - $script:lastAcpiFailTs) -ge 60) {
+            try {
+                $acpi = Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction SilentlyContinue
+                if ($acpi) {
+                    $validAcpi = @()
+                    foreach ($a in $acpi) {
+                        $deg = [math]::Round(([double]$a.CurrentTemperature / 10.0) - 273.15, 1)
+                        if ($deg -ge 24.0 -and $deg -le 115.0) { $validAcpi += $deg }
+                    }
+                    if ($validAcpi.Count -gt 0) { $newTemp = ($validAcpi | Measure-Object -Maximum).Maximum }
+                }
+            } catch {}
+            if ($null -eq $newTemp) { $script:lastAcpiFailTs = $nowUnix }
+        }
+        if ($null -ne $newTemp) { $script:lastCpuTemp = $newTemp }
     }
+    $cpuTemp = $script:lastCpuTemp
+    $tTemp = [math]::Round($sw.Elapsed.TotalSeconds, 2)
+    $sw.Restart()
 
     # 3. RAM Live Usage (fast, zero WMIC)
     $totRamGb = 0.0; $freeRamGb = 0.0; $usedRamGb = 0.0; $usedRamPct = 0.0
@@ -290,6 +310,8 @@ function Collect-FastTelemetry {
             }
         }
     } catch {}
+    $tNet = [math]::Round($sw.Elapsed.TotalSeconds, 2)
+    $sw.Restart()
 
     # 5. Active TCP Sockets (ESTABLISHED prioritized + LISTENING)
     $establishedSockets = @()
@@ -325,9 +347,21 @@ function Collect-FastTelemetry {
         }
     } catch {}
     $activeSockets = @($establishedSockets) + @($listeningSockets)
+    $tSockets = [math]::Round($sw.Elapsed.TotalSeconds, 2)
+    $sw.Restart()
 
     # 6. Active Foreground Window
     $fg = Get-ForegroundWindowInfo
+    $tWin = [math]::Round($sw.Elapsed.TotalSeconds, 2)
+
+    $script:lastFastTimings = @{
+        counters = $tCounters
+        temp = $tTemp
+        net = $tNet
+        sockets = $tSockets
+        win = $tWin
+        total = [math]::Round($swAll.Elapsed.TotalSeconds, 2)
+    }
 
     return [PSCustomObject]@{
         cpuLoadPct = $cpuLoad
@@ -756,10 +790,16 @@ while ($true) {
             $inv = Collect-FullInventory
         }
 
+        $nowSec = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        if ($null -eq $script:cachedLanIp -or ($nowSec - $script:lastLanIpTs) -ge 60) {
+            $script:cachedLanIp = Get-LocalLanIP
+            $script:lastLanIpTs = $nowSec
+        }
+
         $payloadObj = [PSCustomObject]@{
             nodeId = $nodeId
             hostname = $hostName
-            localIp = (Get-LocalLanIP)
+            localIp = $script:cachedLanIp
             username = $env:USERNAME
             timestamp = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
             fast = $fast
@@ -773,7 +813,15 @@ while ($true) {
             exit 0
         }
 
+        $swHttp = [System.Diagnostics.Stopwatch]::StartNew()
         $resp = Send-AgentPayload -JsonBody $currentJson
+        $tHttp = [math]::Round($swHttp.Elapsed.TotalSeconds, 2)
+
+        $cycleElapsed = ((Get-Date) - $loopStart).TotalSeconds
+        if (-not $TestOnce -and -not $DryRun -and $null -eq $inv -and $cycleElapsed -gt 3.5) {
+            $tm = $script:lastFastTimings
+            Write-AgentLog -Level "WARN" -Message ("Slow cycle ({0:N2}s): counters={1}s, temp={2}s, net={3}s, sockets={4}s, win={5}s, http={6}s" -f $cycleElapsed, $tm.counters, $tm.temp, $tm.net, $tm.sockets, $tm.win, $tHttp)
+        }
 
         if (-not $hasConnectedOnce -and -not $TestOnce) {
             $hasConnectedOnce = $true

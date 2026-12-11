@@ -48,7 +48,7 @@
       "password": "diki-siem",
       "key_path": "",
       "poll_interval_seconds": 3.0,
-      "enabled": true
+      "enabled": false
     },
     {
       "id": "node_754cd227",
@@ -66,7 +66,7 @@
       "id": "node_1d643757",
       "name": "acer",
       "type": "PUSH_AGENT",
-      "host": "172.16.3.249",
+      "host": "172.16.5.217",
       "port": 0,
       "user": "AGENT",
       "password": "",
