@@ -128,10 +128,14 @@
             <span>Tambah Target</span>
           </button>
 
-          <button id="btn-manage-profile" title="Edit / Lihat Token Profil Aktif" class="btn btn-ghost btn-sm p-1.5 border border-[#E5E5E3] hover:bg-[#F4F4F2]">
+          <button id="btn-manage-profile" title="Edit / Lihat Token Profil Aktif"
+            class="btn btn-ghost btn-sm p-1.5 border border-[#E5E5E3] hover:bg-[#F4F4F2]">
             <svg class="w-3.5 h-3.5 text-[#0A0A0A]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path>
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path>
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z">
+              </path>
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path>
             </svg>
           </button>
         </div>
@@ -139,9 +143,12 @@
         <!-- Node Header Identity Pill & Multi-Device Access -->
         <div class="flex items-center space-x-2 font-mono text-xs">
           <!-- LAN Access URL Badge (1-Click Copy for HP/Tablet/Other Devices) -->
-          <button id="btn-copy-lan-url" onclick="copyLanUrl(this)" class="px-2 py-1 rounded-lg bg-[#F4F4F2] hover:bg-[#EAEAEA] border border-[#E5E5E3] flex items-center gap-1.5 text-xs font-mono text-[#0A0A0A] transition" title="Klik untuk salin alamat akses dashboard untuk HP/Tablet/Laptop lain di LAN">
+          <button id="btn-copy-lan-url" onclick="copyLanUrl(this)"
+            class="px-2 py-1 rounded-lg bg-[#F4F4F2] hover:bg-[#EAEAEA] border border-[#E5E5E3] flex items-center gap-1.5 text-xs font-mono text-[#0A0A0A] transition"
+            title="Klik untuk salin alamat akses dashboard untuk HP/Tablet/Laptop lain di LAN">
             <svg class="w-3.5 h-3.5 text-[#16A34A]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"></path>
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"></path>
             </svg>
             <span id="btn-lan-url-text">Akses HP/LAN</span>
           </button>
@@ -161,185 +168,331 @@
     <!-- ZONA 2: CORE HARDWARE VITALS (CLEAN & DENSE - 4 KOLOM) -->
     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
 
-      <!-- CARD 1: CPU & THERMALS (Tanpa VCore / Daya Watt Bloat) -->
+      <!-- CARD 1: CPU & THERMALS (Dengan Flip Detail: Min/Avg/Max + All Core Usage) -->
       <div class="card p-4 border border-[#E5E5E3] bg-white shadow-sm flex flex-col justify-between space-y-3">
-        <div class="flex items-center justify-between border-b border-[#E5E5E3] pb-2.5">
-          <div class="flex items-center space-x-2">
-            <div class="p-1.5 rounded-lg bg-[#F4F4F2] text-[#0A0A0A]">
+        <div class="flex items-center justify-between border-b border-[#E5E5E3] pb-2.5 gap-2">
+          <div class="flex items-center space-x-2 min-w-0">
+            <div class="p-1.5 rounded-lg bg-[#F4F4F2] text-[#0A0A0A] shrink-0">
               <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                   d="M9 3v2m6-2v2M9 19v2m6-2v2M3 9h2m-2 6h2m14-6h2m-2 6h2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z">
                 </path>
               </svg>
             </div>
-            <div>
+            <div class="min-w-0">
               <div class="text-[10px] font-bold uppercase tracking-wider text-[#888886]">CPU Processor</div>
-              <div id="cpu-model-text" class="text-xs font-bold font-mono truncate max-w-[170px]">—</div>
+              <div id="cpu-model-text" class="text-xs font-bold font-mono truncate max-w-[140px]">—</div>
             </div>
           </div>
-          <span id="cpu-temp-badge" class="badge badge-success font-mono text-xs font-bold">—°C</span>
-        </div>
-
-        <div class="grid grid-cols-2 gap-2.5 py-1">
-          <div class="p-2.5 rounded-xl bg-[#F9F9F7] border border-[#E5E5E3]">
-            <div class="text-[10px] text-[#888886] font-bold uppercase">Beban CPU</div>
-            <div id="cpu-load-val" class="text-xl font-bold font-mono mt-0.5 text-[#0A0A0A]">—%</div>
-            <div class="text-[10px] text-[#888886] mt-0.5 truncate" id="cpu-cores-text">Kores / Threads</div>
-          </div>
-
-          <div class="p-2.5 rounded-xl bg-[#F9F9F7] border border-[#E5E5E3]">
-            <div class="text-[10px] text-[#888886] font-bold uppercase">Suhu Package</div>
-            <div id="cpu-temp-val" class="text-xl font-bold font-mono mt-0.5 text-[#16A34A]">—°C</div>
-            <div class="text-[10px] text-[#888886] mt-0.5">TjMax: 100°C</div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <span id="cpu-temp-badge" class="badge badge-success font-mono text-xs font-bold">—°C</span>
+            <button type="button" id="btn-flip-cpu" onclick="toggleEasyCardFlip('cpu')"
+              class="px-2 py-0.5 rounded-md border border-[#E5E5E3] bg-[#F9F9F7] hover:bg-[#EAEAEA] text-[10px] font-mono font-semibold text-[#0A0A0A] transition"
+              title="Lihat Min/Avg/Max & All Core Usage">
+              Detail ↻
+            </button>
           </div>
         </div>
 
-        <!-- CPU Load Bar -->
-        <div class="space-y-1">
-          <div class="flex justify-between text-[11px] font-mono">
-            <span class="text-[#888886]">Load Utilization</span>
-            <span class="font-bold text-[#0A0A0A]" id="cpu-bar-label">0%</span>
+        <!-- FRONT VIEW -->
+        <div id="card-cpu-front" class="flex-1 flex flex-col justify-between space-y-3">
+          <div class="grid grid-cols-2 gap-2.5 py-1">
+            <div class="p-2.5 rounded-xl bg-[#F9F9F7] border border-[#E5E5E3]">
+              <div class="text-[10px] text-[#888886] font-bold uppercase">Beban CPU</div>
+              <div id="cpu-load-val" class="text-xl font-bold font-mono mt-0.5 text-[#0A0A0A]">—%</div>
+              <div class="text-[10px] text-[#888886] mt-0.5 truncate" id="cpu-cores-text">Kores / Threads</div>
+            </div>
+
+            <div class="p-2.5 rounded-xl bg-[#F9F9F7] border border-[#E5E5E3]">
+              <div class="text-[10px] text-[#888886] font-bold uppercase">Suhu Package</div>
+              <div id="cpu-temp-val" class="text-xl font-bold font-mono mt-0.5 text-[#16A34A]">—°C</div>
+              <div class="text-[10px] text-[#888886] mt-0.5">TjMax: 100°C</div>
+            </div>
           </div>
-          <div class="w-full bg-[#E5E5E3] rounded-full h-2 overflow-hidden">
-            <div id="cpu-progress-bar" class="bg-[#16A34A] h-2 rounded-full transition-all duration-500"
-              style="width: 0%;"></div>
+
+          <!-- CPU Load Bar -->
+          <div class="space-y-1">
+            <div class="flex justify-between text-[11px] font-mono">
+              <span class="text-[#888886]">Load Utilization</span>
+              <span class="font-bold text-[#0A0A0A]" id="cpu-bar-label">0%</span>
+            </div>
+            <div class="w-full bg-[#E5E5E3] rounded-full h-2 overflow-hidden">
+              <div id="cpu-progress-bar" class="bg-[#16A34A] h-2 rounded-full transition-all duration-500"
+                style="width: 0%;"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- BACK VIEW (FLIP DETAIL) -->
+        <div id="card-cpu-back" class="hidden flex-1 flex flex-col justify-between space-y-2.5 text-[10px] font-mono">
+          <div class="grid grid-cols-2 gap-2">
+            <div class="p-2 rounded-lg bg-[#F9F9F7] border border-[#E5E5E3] space-y-0.5">
+              <div class="text-[9px] text-[#888886] font-bold uppercase">Load Min / Avg / Max</div>
+              <div id="cpu-stats-load" class="font-bold text-[#0A0A0A]">—</div>
+            </div>
+            <div class="p-2 rounded-lg bg-[#F9F9F7] border border-[#E5E5E3] space-y-0.5">
+              <div class="text-[9px] text-[#888886] font-bold uppercase">Temp Min / Avg / Max</div>
+              <div id="cpu-stats-temp" class="font-bold text-[#0A0A0A]">—</div>
+            </div>
+          </div>
+          <div class="flex items-center justify-between px-1 text-[10px] text-[#888886]">
+            <span>Load Avg: <b id="cpu-loadavg-text" class="text-[#0A0A0A]">—</b></span>
+            <span>Clock: <b id="cpu-clock-text" class="text-[#0A0A0A]">—</b></span>
+          </div>
+          <div class="border-t border-[#E5E5E3] pt-1.5">
+            <div class="text-[9px] font-bold uppercase text-[#888886] mb-1">All Core Usage</div>
+            <div id="cpu-all-cores-grid" class="grid grid-cols-2 gap-1.5 max-h-24 overflow-y-auto pr-0.5">
+              <div class="col-span-2 text-[#888886] italic">Memuat data per-core...</div>
+            </div>
           </div>
         </div>
       </div>
 
-      <!-- CARD 2: MEMORY RAM (Total Physical RAM, Stick Count, Speed) -->
+      <!-- CARD 2: MEMORY RAM (Dengan Flip Detail: Min/Avg/Max + Commit/Swap + RAM Sticks) -->
       <div class="card p-4 border border-[#E5E5E3] bg-white shadow-sm flex flex-col justify-between space-y-3">
-        <div class="flex items-center justify-between border-b border-[#E5E5E3] pb-2.5">
-          <div class="flex items-center space-x-2">
-            <div class="p-1.5 rounded-lg bg-[#F4F4F2] text-[#0A0A0A]">
+        <div class="flex items-center justify-between border-b border-[#E5E5E3] pb-2.5 gap-2">
+          <div class="flex items-center space-x-2 min-w-0">
+            <div class="p-1.5 rounded-lg bg-[#F4F4F2] text-[#0A0A0A] shrink-0">
               <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                   d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10">
                 </path>
               </svg>
             </div>
-            <div>
+            <div class="min-w-0">
               <div class="text-[10px] font-bold uppercase tracking-wider text-[#888886]">Physical Memory</div>
-              <div id="ram-type-text" class="text-xs font-bold font-mono">RAM Hardware</div>
+              <div id="ram-type-text" class="text-xs font-bold font-mono truncate max-w-[130px]">RAM Hardware</div>
             </div>
           </div>
-          <span id="ram-total-badge" class="badge badge-neutral font-mono text-xs font-bold">Total — GB</span>
-        </div>
-
-        <div class="grid grid-cols-2 gap-2.5 py-1">
-          <div class="p-2.5 rounded-xl bg-[#F9F9F7] border border-[#E5E5E3]">
-            <div class="text-[10px] text-[#888886] font-bold uppercase">RAM Terpakai</div>
-            <div id="ram-used-val" class="text-xl font-bold font-mono mt-0.5 text-[#0A0A0A]">— GB</div>
-            <div class="text-[10px] text-[#888886] mt-0.5 truncate" id="ram-free-text">Bebas: — GB</div>
-          </div>
-
-          <div class="p-2.5 rounded-xl bg-[#F9F9F7] border border-[#E5E5E3]">
-            <div class="text-[10px] text-[#888886] font-bold uppercase">Konfigurasi Stick</div>
-            <div id="ram-stick-count" class="text-xs font-bold font-mono mt-1 text-[#0A0A0A]">Memuat...</div>
-            <div id="ram-spec-sub" class="text-[10px] text-[#888886] font-mono mt-0.5 truncate">—</div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <span id="ram-total-badge" class="badge badge-neutral font-mono text-xs font-bold">Total — GB</span>
+            <button type="button" id="btn-flip-ram" onclick="toggleEasyCardFlip('ram')"
+              class="px-2 py-0.5 rounded-md border border-[#E5E5E3] bg-[#F9F9F7] hover:bg-[#EAEAEA] text-[10px] font-mono font-semibold text-[#0A0A0A] transition"
+              title="Lihat Min/Avg/Max & Detail Stick RAM">
+              Detail ↻
+            </button>
           </div>
         </div>
 
-        <!-- RAM Usage Bar -->
-        <div class="space-y-1">
-          <div class="flex justify-between text-[11px] font-mono">
-            <span class="text-[#888886]">RAM In-Use %</span>
-            <span class="font-bold text-[#0A0A0A]" id="ram-bar-label">0%</span>
+        <!-- FRONT VIEW -->
+        <div id="card-ram-front" class="flex-1 flex flex-col justify-between space-y-3">
+          <div class="grid grid-cols-2 gap-2.5 py-1">
+            <div class="p-2.5 rounded-xl bg-[#F9F9F7] border border-[#E5E5E3]">
+              <div class="text-[10px] text-[#888886] font-bold uppercase">RAM Terpakai</div>
+              <div id="ram-used-val" class="text-xl font-bold font-mono mt-0.5 text-[#0A0A0A]">— GB</div>
+              <div class="text-[10px] text-[#888886] mt-0.5 truncate" id="ram-free-text">Bebas: — GB</div>
+            </div>
+
+            <div class="p-2.5 rounded-xl bg-[#F9F9F7] border border-[#E5E5E3]">
+              <div class="text-[10px] text-[#888886] font-bold uppercase">Konfigurasi Stick</div>
+              <div id="ram-stick-count" class="text-xs font-bold font-mono mt-1 text-[#0A0A0A]">Memuat...</div>
+              <div id="ram-spec-sub" class="text-[10px] text-[#888886] font-mono mt-0.5 truncate">—</div>
+            </div>
           </div>
-          <div class="w-full bg-[#E5E5E3] rounded-full h-2 overflow-hidden">
-            <div id="ram-progress-bar" class="bg-[#16A34A] h-2 rounded-full transition-all duration-500"
-              style="width: 0%;"></div>
+
+          <!-- RAM Usage Bar -->
+          <div class="space-y-1">
+            <div class="flex justify-between text-[11px] font-mono">
+              <span class="text-[#888886]">RAM In-Use %</span>
+              <span class="font-bold text-[#0A0A0A]" id="ram-bar-label">0%</span>
+            </div>
+            <div class="w-full bg-[#E5E5E3] rounded-full h-2 overflow-hidden">
+              <div id="ram-progress-bar" class="bg-[#16A34A] h-2 rounded-full transition-all duration-500"
+                style="width: 0%;"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- BACK VIEW (FLIP DETAIL) -->
+        <div id="card-ram-back" class="hidden flex-1 flex flex-col justify-between space-y-2.5 text-[10px] font-mono">
+          <div class="grid grid-cols-2 gap-2">
+            <div class="p-2 rounded-lg bg-[#F9F9F7] border border-[#E5E5E3] space-y-0.5">
+              <div class="text-[9px] text-[#888886] font-bold uppercase">Usage % Min/Avg/Max</div>
+              <div id="ram-stats-pct" class="font-bold text-[#0A0A0A]">—</div>
+            </div>
+            <div class="p-2 rounded-lg bg-[#F9F9F7] border border-[#E5E5E3] space-y-0.5">
+              <div class="text-[9px] text-[#888886] font-bold uppercase">Used GB Min/Avg/Max</div>
+              <div id="ram-stats-gb" class="font-bold text-[#0A0A0A]">—</div>
+            </div>
+          </div>
+          <div
+            class="grid grid-cols-3 gap-1.5 text-[9px] text-[#888886] bg-[#F9F9F7] p-1.5 rounded-lg border border-[#E5E5E3]">
+            <div>Commit: <b id="ram-commit-text" class="text-[#0A0A0A] block">—</b></div>
+            <div>Swap: <b id="ram-swap-text" class="text-[#0A0A0A] block">—</b></div>
+            <div>Cache: <b id="ram-cache-text" class="text-[#0A0A0A] block">—</b></div>
+          </div>
+          <div class="border-t border-[#E5E5E3] pt-1.5">
+            <div class="text-[9px] font-bold uppercase text-[#888886] mb-1">Detail Stick Fisik</div>
+            <div id="ram-modules-detail" class="space-y-1 max-h-20 overflow-y-auto pr-0.5">
+              <div class="text-[#888886] italic">Memuat detail slot...</div>
+            </div>
           </div>
         </div>
       </div>
 
-      <!-- CARD 3: STORAGE DRIVES & DISK PERFORMANCE -->
+      <!-- CARD 3: STORAGE DRIVES & DISK PERFORMANCE (Dengan Flip Detail: Min/Avg/Max + Physical Drives) -->
       <div class="card p-4 border border-[#E5E5E3] bg-white shadow-sm flex flex-col justify-between space-y-3">
-        <div class="flex items-center justify-between border-b border-[#E5E5E3] pb-2.5">
-          <div class="flex items-center space-x-2">
-            <div class="p-1.5 rounded-lg bg-[#F4F4F2] text-[#0A0A0A]">
+        <div class="flex items-center justify-between border-b border-[#E5E5E3] pb-2.5 gap-2">
+          <div class="flex items-center space-x-2 min-w-0">
+            <div class="p-1.5 rounded-lg bg-[#F4F4F2] text-[#0A0A0A] shrink-0">
               <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                   d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4">
                 </path>
               </svg>
             </div>
-            <div>
+            <div class="min-w-0">
               <div class="text-[10px] font-bold uppercase tracking-wider text-[#888886]">Storage Drives</div>
-              <div id="storage-model-text" class="text-xs font-bold font-mono truncate max-w-[140px]">NVMe / SSD Primary</div>
+              <div id="storage-model-text" class="text-xs font-bold font-mono truncate max-w-[120px]">NVMe / SSD Primary
+              </div>
             </div>
           </div>
-          <span class="badge badge-success font-mono text-xs font-bold">HEALTHY</span>
-        </div>
-
-        <!-- Real Partitions List -->
-        <div id="partitions-container" class="space-y-1.5 py-0.5 text-xs font-mono max-h-24 overflow-y-auto">
-          <!-- Rendered dynamically -->
-        </div>
-
-        <!-- Disk I/O Write & Read Integrated In Storage Card -->
-        <div class="pt-2 border-t border-[#E5E5E3] space-y-1 font-mono text-xs">
-          <div class="flex items-center justify-between">
-            <span class="text-[#888886] text-[10px] uppercase font-bold">Disk Activity:</span>
-            <span id="disk-act-val" class="font-bold text-[#0A0A0A]">0.0%</span>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <span class="badge badge-success font-mono text-xs font-bold">HEALTHY</span>
+            <button type="button" id="btn-flip-storage" onclick="toggleEasyCardFlip('storage')"
+              class="px-2 py-0.5 rounded-md border border-[#E5E5E3] bg-[#F9F9F7] hover:bg-[#EAEAEA] text-[10px] font-mono font-semibold text-[#0A0A0A] transition"
+              title="Lihat Min/Avg/Max I/O & Detail Drive Fisik">
+              Detail ↻
+            </button>
           </div>
-          <div class="flex items-center justify-between text-[11px]">
-            <span class="text-[#888886]">Read: <b id="disk-read-val" class="text-emerald-600">0.0 MB/s</b></span>
-            <span class="text-[#888886]">Write: <b id="disk-write-val" class="text-blue-600">0.0 MB/s</b></span>
+        </div>
+
+        <!-- FRONT VIEW -->
+        <div id="card-storage-front" class="flex-1 flex flex-col justify-between space-y-2.5">
+          <!-- Real Partitions List -->
+          <div id="partitions-container" class="space-y-1.5 py-0.5 text-xs font-mono max-h-24 overflow-y-auto">
+            <!-- Rendered dynamically -->
+          </div>
+
+          <!-- Disk I/O Write & Read Integrated In Storage Card -->
+          <div class="pt-2 border-t border-[#E5E5E3] space-y-1 font-mono text-xs">
+            <div class="flex items-center justify-between">
+              <span class="text-[#888886] text-[10px] uppercase font-bold">Disk Activity:</span>
+              <span id="disk-act-val" class="font-bold text-[#0A0A0A]">0.0%</span>
+            </div>
+            <div class="flex items-center justify-between text-[11px]">
+              <span class="text-[#888886]">Read: <b id="disk-read-val" class="text-emerald-600">0.0 MB/s</b></span>
+              <span class="text-[#888886]">Write: <b id="disk-write-val" class="text-blue-600">0.0 MB/s</b></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- BACK VIEW (FLIP DETAIL) -->
+        <div id="card-storage-back" class="hidden flex-1 flex flex-col justify-between space-y-2 text-[10px] font-mono">
+          <div class="p-2 rounded-lg bg-[#F9F9F7] border border-[#E5E5E3] space-y-1">
+            <div class="flex justify-between">
+              <span class="text-[#888886]">Activity Min/Avg/Max:</span>
+              <b id="storage-stats-act" class="text-[#0A0A0A]">—</b>
+            </div>
+            <div class="flex justify-between text-[9px]">
+              <span class="text-[#888886]">Read Avg/Max: <b id="storage-stats-read"
+                  class="text-emerald-600">—</b></span>
+              <span class="text-[#888886]">Write Avg/Max: <b id="storage-stats-write" class="text-blue-600">—</b></span>
+            </div>
+          </div>
+          <div class="border-t border-[#E5E5E3] pt-1.5">
+            <div class="text-[9px] font-bold uppercase text-[#888886] mb-1">Drive Fisik &amp; Partisi</div>
+            <div id="storage-drives-detail" class="space-y-1.5 max-h-24 overflow-y-auto pr-0.5">
+              <div class="text-[#888886] italic">Memuat detail disk...</div>
+            </div>
           </div>
         </div>
       </div>
 
-      <!-- CARD 4: NETWORK TRAFFIC & SENTINEL (DEDICATED SSH MONITOR) -->
+      <!-- CARD 4: NETWORK TRAFFIC & SENTINEL (Dengan Flip Detail: Min/Avg/Max + Traffic Health) -->
       <div class="card p-4 border border-[#E5E5E3] bg-white shadow-sm flex flex-col justify-between space-y-3">
-        <div class="flex items-center justify-between border-b border-[#E5E5E3] pb-2.5">
-          <div class="flex items-center space-x-2">
-            <div class="p-1.5 rounded-lg bg-[#F4F4F2] text-[#0A0A0A]">
+        <div class="flex items-center justify-between border-b border-[#E5E5E3] pb-2.5 gap-2">
+          <div class="flex items-center space-x-2 min-w-0">
+            <div class="p-1.5 rounded-lg bg-[#F4F4F2] text-[#0A0A0A] shrink-0">
               <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                  d="M13 10V3L4 14h7v7l9-11h-7z">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z">
                 </path>
               </svg>
             </div>
-            <div>
+            <div class="min-w-0">
               <div class="text-[10px] font-bold uppercase tracking-wider text-[#888886]">Network Sentinel</div>
-              <div class="text-xs font-bold font-mono">Real-Time Traffic</div>
+              <div class="text-xs font-bold font-mono truncate">Real-Time Traffic</div>
             </div>
           </div>
-          <span class="badge badge-neutral font-mono text-xs font-bold" id="net-sockets-summary-val">0 Sockets</span>
-        </div>
-
-        <div class="grid grid-cols-2 gap-2 py-0.5">
-          <div class="p-2 rounded-xl bg-[#F9F9F7] border border-[#E5E5E3]">
-            <div class="text-[9px] text-[#888886] font-bold uppercase flex items-center gap-1">
-              <span class="text-[#16A34A] font-bold">↓</span> Rx (Down)
-            </div>
-            <div class="text-lg font-bold font-mono mt-0.5 text-emerald-600"><span id="net-rx-val">0.0</span> <span class="text-[9px]">KB/s</span></div>
-            <div class="text-[9px] text-[#888886] mt-0.5">Peak: <b id="net-peak-rx-val" class="text-[#0A0A0A]">0.0</b></div>
-          </div>
-
-          <div class="p-2 rounded-xl bg-[#F9F9F7] border border-[#E5E5E3]">
-            <div class="text-[9px] text-[#888886] font-bold uppercase flex items-center gap-1">
-              <span class="text-blue-600 font-bold">↑</span> Tx (Up)
-            </div>
-            <div class="text-lg font-bold font-mono mt-0.5 text-blue-600"><span id="net-tx-val">0.0</span> <span class="text-[9px]">KB/s</span></div>
-            <div class="text-[9px] text-[#888886] mt-0.5">Peak: <b id="net-peak-tx-val" class="text-[#0A0A0A]">0.0</b></div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <span class="badge badge-neutral font-mono text-xs font-bold" id="net-sockets-summary-val">0 Sockets</span>
+            <button type="button" id="btn-flip-network" onclick="toggleEasyCardFlip('network')"
+              class="px-2 py-0.5 rounded-md border border-[#E5E5E3] bg-[#F9F9F7] hover:bg-[#EAEAEA] text-[10px] font-mono font-semibold text-[#0A0A0A] transition"
+              title="Lihat Min/Avg/Max & Detail Trafik Jaringan">
+              Detail ↻
+            </button>
           </div>
         </div>
 
-        <!-- Total Data & Network Packet Health (Full SSH Monitor Stats) -->
-        <div class="pt-2 border-t border-[#E5E5E3] space-y-1 font-mono text-[10px] text-[#888886]">
-          <div class="flex justify-between items-center">
-            <span>Total Data:</span>
-            <span class="text-[#0A0A0A] font-bold">Rx <span id="net-total-rx-val">0.00</span> GB | Tx <span id="net-total-tx-val">0.00</span> GB</span>
+        <!-- FRONT VIEW -->
+        <div id="card-network-front" class="flex-1 flex flex-col justify-between space-y-2.5">
+          <div class="grid grid-cols-2 gap-2 py-0.5">
+            <div class="p-2 rounded-xl bg-[#F9F9F7] border border-[#E5E5E3]">
+              <div class="text-[9px] text-[#888886] font-bold uppercase flex items-center gap-1">
+                <span class="text-[#16A34A] font-bold">↓</span> Rx (Down)
+              </div>
+              <div class="text-lg font-bold font-mono mt-0.5 text-emerald-600"><span id="net-rx-val">0.0</span> <span
+                  class="text-[9px]">KB/s</span></div>
+              <div class="text-[9px] text-[#888886] mt-0.5">Peak: <b id="net-peak-rx-val" class="text-[#0A0A0A]">0.0</b>
+              </div>
+            </div>
+
+            <div class="p-2 rounded-xl bg-[#F9F9F7] border border-[#E5E5E3]">
+              <div class="text-[9px] text-[#888886] font-bold uppercase flex items-center gap-1">
+                <span class="text-blue-600 font-bold">↑</span> Tx (Up)
+              </div>
+              <div class="text-lg font-bold font-mono mt-0.5 text-blue-600"><span id="net-tx-val">0.0</span> <span
+                  class="text-[9px]">KB/s</span></div>
+              <div class="text-[9px] text-[#888886] mt-0.5">Peak: <b id="net-peak-tx-val" class="text-[#0A0A0A]">0.0</b>
+              </div>
+            </div>
           </div>
-          <div class="flex justify-between items-center text-[9px]">
-            <span>Unicast Pkts:</span>
-            <span class="text-[#0A0A0A] font-bold">Rx <span id="net-rx-unicast-val">0</span> | Tx <span id="net-tx-unicast-val">0</span></span>
+
+          <!-- Total Data & Network Packet Health -->
+          <div class="pt-2 border-t border-[#E5E5E3] space-y-1 font-mono text-[10px] text-[#888886]">
+            <div class="flex justify-between items-center">
+              <span>Total Data:</span>
+              <span class="text-[#0A0A0A] font-bold">Rx <span id="net-total-rx-val">0.00</span> GB | Tx <span
+                  id="net-total-tx-val">0.00</span> GB</span>
+            </div>
+            <div class="flex justify-between items-center text-[9px]">
+              <span>Unicast Pkts:</span>
+              <span class="text-[#0A0A0A] font-bold">Rx <span id="net-rx-unicast-val">0</span> | Tx <span
+                  id="net-tx-unicast-val">0</span></span>
+            </div>
+            <div class="flex justify-between items-center text-[9px]">
+              <span>Netstat Health:</span>
+              <span>Discards: <b id="net-discards-val" class="text-[#0A0A0A]">0</b> | Errors: <b id="net-errors-val"
+                  class="text-[#0A0A0A]">0</b></span>
+            </div>
           </div>
-          <div class="flex justify-between items-center text-[9px]">
-            <span>Netstat Health:</span>
-            <span>Discards: <b id="net-discards-val" class="text-[#0A0A0A]">0</b> | Errors: <b id="net-errors-val" class="text-[#0A0A0A]">0</b></span>
+        </div>
+
+        <!-- BACK VIEW (FLIP DETAIL) -->
+        <div id="card-network-back" class="hidden flex-1 flex flex-col justify-between space-y-2 text-[10px] font-mono">
+          <div class="grid grid-cols-1 gap-1.5">
+            <div class="p-2 rounded-lg bg-[#F9F9F7] border border-[#E5E5E3] space-y-0.5">
+              <div class="text-[9px] text-[#888886] font-bold uppercase">Rx (Down) Min / Avg / Max (KB/s)</div>
+              <div id="net-stats-rx" class="font-bold text-emerald-600">—</div>
+            </div>
+            <div class="p-2 rounded-lg bg-[#F9F9F7] border border-[#E5E5E3] space-y-0.5">
+              <div class="text-[9px] text-[#888886] font-bold uppercase">Tx (Up) Min / Avg / Max (KB/s)</div>
+              <div id="net-stats-tx" class="font-bold text-blue-600">—</div>
+            </div>
+          </div>
+          <div class="p-2 rounded-lg bg-[#F9F9F7] border border-[#E5E5E3] space-y-1 text-[9px] text-[#888886]">
+            <div class="flex justify-between">
+              <span>Sockets Breakdown:</span>
+              <b id="net-sockets-breakdown" class="text-[#0A0A0A]">—</b>
+            </div>
+            <div class="flex justify-between">
+              <span>Peak Rate (Session):</span>
+              <b id="net-peak-detail" class="text-[#0A0A0A]">—</b>
+            </div>
+            <div class="flex justify-between">
+              <span>Packet Health:</span>
+              <b id="net-health-detail" class="text-[#0A0A0A]">—</b>
+            </div>
           </div>
         </div>
       </div>
@@ -433,41 +586,54 @@
       </div>
 
       <!-- Active Window Spotlight Banner -->
-      <div class="p-2.5 rounded-lg border border-[#E5E5E3] bg-[#F8F9FA] flex items-center justify-between gap-2 text-xs">
-        <div class="flex items-center space-x-2 min-w-0">
-          <span class="text-base select-none">🎯</span>
-          <div class="min-w-0">
-            <div class="text-[9px] uppercase font-bold text-[#888886] font-mono tracking-wider">Active Foreground Window</div>
-            <div id="active-window-title" class="font-bold text-xs text-[#0A0A0A] truncate max-w-xs md:max-w-md">Memeriksa jendela aktif...</div>
+      <div
+        class="p-2.5 rounded-lg border border-[#E5E5E3] bg-[#F8F9FA] flex items-center justify-between gap-3 text-xs">
+        <div class="flex items-center space-x-2.5 min-w-0 flex-1">
+          <span class="text-base select-none shrink-0">🎯</span>
+          <div class="min-w-0 flex-1">
+            <div class="text-[9px] uppercase font-bold text-[#888886] font-mono tracking-wider">Active Foreground Window
+            </div>
+            <div id="active-window-title" class="font-bold text-xs text-[#0A0A0A] w-full break-words leading-snug">
+              Memeriksa jendela aktif...</div>
           </div>
         </div>
-        <span id="active-window-badge" class="font-mono text-[10px] px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-semibold shrink-0">PID —</span>
+        <span id="active-window-badge"
+          class="font-mono text-[10px] px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-semibold shrink-0">PID
+          —</span>
       </div>
 
       <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <!-- Main Processes Table (2 Kolom di Layar Lebar) -->
         <div class="lg:col-span-2 overflow-x-auto max-h-64">
           <table class="w-full text-left text-xs font-mono">
-            <thead class="text-[10px] text-[#888886] uppercase border-b border-[#E5E5E3] sticky top-0 bg-white select-none">
+            <thead
+              class="text-[10px] text-[#888886] uppercase border-b border-[#E5E5E3] sticky top-0 bg-white select-none">
               <tr>
-                <th onclick="sortEasyProcs('pid')" class="py-1.5 px-2 cursor-pointer hover:text-[#0A0A0A] transition" title="Klik untuk mengurutkan berdasarkan PID">
+                <th onclick="sortEasyProcs('pid')" class="py-1.5 px-2 cursor-pointer hover:text-[#0A0A0A] transition"
+                  title="Klik untuk mengurutkan berdasarkan PID">
                   PID <span id="sort-ind-pid" class="text-[10px] text-emerald-600 font-bold"></span>
                 </th>
-                <th onclick="sortEasyProcs('name')" class="py-1.5 px-2 cursor-pointer hover:text-[#0A0A0A] transition" title="Klik untuk mengurutkan berdasarkan Nama Proses">
+                <th onclick="sortEasyProcs('name')" class="py-1.5 px-2 cursor-pointer hover:text-[#0A0A0A] transition"
+                  title="Klik untuk mengurutkan berdasarkan Nama Proses">
                   Process Name <span id="sort-ind-name" class="text-[10px] text-emerald-600 font-bold"></span>
                 </th>
                 <th class="py-1.5 px-2">Jendela (Window Title)</th>
-                <th onclick="sortEasyProcs('ram')" class="py-1.5 px-2 text-right cursor-pointer hover:text-[#0A0A0A] transition" title="Klik untuk mengurutkan berdasarkan RAM">
+                <th onclick="sortEasyProcs('ram')"
+                  class="py-1.5 px-2 text-right cursor-pointer hover:text-[#0A0A0A] transition"
+                  title="Klik untuk mengurutkan berdasarkan RAM">
                   RAM (MB) <span id="sort-ind-ram" class="text-[10px] text-emerald-600 font-bold">▼</span>
                 </th>
-                <th onclick="sortEasyProcs('cpu')" class="py-1.5 px-2 text-right cursor-pointer hover:text-[#0A0A0A] transition" title="Klik untuk mengurutkan berdasarkan CPU">
+                <th onclick="sortEasyProcs('cpu')"
+                  class="py-1.5 px-2 text-right cursor-pointer hover:text-[#0A0A0A] transition"
+                  title="Klik untuk mengurutkan berdasarkan CPU">
                   CPU % <span id="sort-ind-cpu" class="text-[10px] text-emerald-600 font-bold"></span>
                 </th>
               </tr>
             </thead>
             <tbody id="top-procs-tbody" class="divide-y divide-[#E5E5E3]">
               <tr>
-                <td colspan="5" class="py-4 text-center text-[#888886] font-sans text-xs">Memuat daftar proses aktif...</td>
+                <td colspan="5" class="py-4 text-center text-[#888886] font-sans text-xs">Memuat daftar proses aktif...
+                </td>
               </tr>
             </tbody>
           </table>
@@ -477,10 +643,12 @@
         <div class="border border-[#E5E5E3] rounded-xl p-3 bg-[#F9F9F7] space-y-2 flex flex-col justify-between">
           <div class="flex items-center justify-between border-b border-[#E5E5E3] pb-1.5 gap-1">
             <div class="flex items-center p-0.5 rounded-lg bg-[#EAEAEA] text-[10px] font-mono">
-              <button id="btn-sock-tab-est" onclick="switchEasySocketTab('est')" class="px-2 py-0.5 rounded font-bold bg-white text-[#0A0A0A] shadow-sm transition">
+              <button id="btn-sock-tab-est" onclick="switchEasySocketTab('est')"
+                class="px-2 py-0.5 rounded font-bold bg-white text-[#0A0A0A] shadow-sm transition">
                 Aktif (EST)
               </button>
-              <button id="btn-sock-tab-listen" onclick="switchEasySocketTab('listen')" class="px-2 py-0.5 rounded font-medium text-[#888886] hover:text-[#0A0A0A] transition">
+              <button id="btn-sock-tab-listen" onclick="switchEasySocketTab('listen')"
+                class="px-2 py-0.5 rounded font-medium text-[#888886] hover:text-[#0A0A0A] transition">
                 Listen (Port)
               </button>
             </div>
@@ -500,10 +668,12 @@
         <div class="flex items-center space-x-2">
           <!-- Tab Navigation -->
           <div class="flex items-center p-0.5 rounded-lg bg-[#F4F4F2] border border-[#E5E5E3] text-xs font-mono">
-            <button id="easy-tab-events" onclick="switchEasyBottomTab('events')" class="px-3 py-1 rounded-md font-bold bg-white text-[#0A0A0A] shadow-sm transition">
+            <button id="easy-tab-events" onclick="switchEasyBottomTab('events')"
+              class="px-3 py-1 rounded-md font-bold bg-white text-[#0A0A0A] shadow-sm transition">
               Windows Event Stream (<span id="easy-events-count">0</span>)
             </button>
-            <button id="easy-tab-alerts" onclick="switchEasyBottomTab('alerts')" class="px-3 py-1 rounded-md font-medium text-[#888886] hover:text-[#0A0A0A] transition">
+            <button id="easy-tab-alerts" onclick="switchEasyBottomTab('alerts')"
+              class="px-3 py-1 rounded-md font-medium text-[#888886] hover:text-[#0A0A0A] transition">
               Safety Alerts (<span id="easy-alerts-count">0</span>)
             </button>
           </div>
@@ -512,15 +682,24 @@
         <div class="flex items-center space-x-2 font-mono text-xs">
           <!-- Event Filters -->
           <div id="easy-events-filter" class="flex items-center gap-1">
-            <button onclick="filterEasyEvents('ALL')" class="px-2 py-0.5 rounded border border-[#E5E5E3] bg-[#F4F4F2] text-[10px] font-bold text-[#0A0A0A] filter-btn-ev" id="btn-evfilter-all">ALL</button>
-            <button onclick="filterEasyEvents('WARN_ERR')" class="px-2 py-0.5 rounded border border-[#E5E5E3] text-[10px] text-[#888886] hover:bg-[#F4F4F2] filter-btn-ev" id="btn-evfilter-warn">Warning/Error</button>
-            <button onclick="filterEasyEvents('SEC')" class="px-2 py-0.5 rounded border border-[#E5E5E3] text-[10px] text-[#888886] hover:bg-[#F4F4F2] filter-btn-ev" id="btn-evfilter-sec">Security</button>
+            <button onclick="filterEasyEvents('ALL')"
+              class="px-2 py-0.5 rounded border border-[#E5E5E3] bg-[#F4F4F2] text-[10px] font-bold text-[#0A0A0A] filter-btn-ev"
+              id="btn-evfilter-all">ALL</button>
+            <button onclick="filterEasyEvents('WARN_ERR')"
+              class="px-2 py-0.5 rounded border border-[#E5E5E3] text-[10px] text-[#888886] hover:bg-[#F4F4F2] filter-btn-ev"
+              id="btn-evfilter-warn">Warning/Error</button>
+            <button onclick="filterEasyEvents('SEC')"
+              class="px-2 py-0.5 rounded border border-[#E5E5E3] text-[10px] text-[#888886] hover:bg-[#F4F4F2] filter-btn-ev"
+              id="btn-evfilter-sec">Security</button>
           </div>
 
           <!-- Copy All Button -->
-          <button id="btn-copy-all-bottom" onclick="copyAllEasyBottomLogs()" class="btn btn-ghost btn-sm flex items-center gap-1 text-[11px]" title="Salin semua riwayat log">
+          <button id="btn-copy-all-bottom" onclick="copyAllEasyBottomLogs()"
+            class="btn btn-ghost btn-sm flex items-center gap-1 text-[11px]" title="Salin semua riwayat log">
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path>
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z">
+              </path>
             </svg>
             <span id="btn-copy-all-bottom-text">Copy All</span>
           </button>
@@ -530,7 +709,8 @@
       <!-- Tab Content 1: Windows OS Event Stream Table -->
       <div id="easy-tab-events-content" class="overflow-x-auto max-h-80">
         <table class="w-full text-left text-xs font-mono">
-          <thead class="text-[10px] text-[#888886] uppercase border-b border-[#E5E5E3] sticky top-0 bg-white select-none">
+          <thead
+            class="text-[10px] text-[#888886] uppercase border-b border-[#E5E5E3] sticky top-0 bg-white select-none">
             <tr>
               <th class="py-1.5 px-2">Waktu</th>
               <th class="py-1.5 px-2">Severity</th>
@@ -552,7 +732,8 @@
       <!-- Tab Content 2: Safety & Hardware Anomaly Alerts Table -->
       <div id="easy-tab-alerts-content" class="hidden overflow-x-auto max-h-80">
         <table class="w-full text-left text-xs font-mono">
-          <thead class="text-[10px] text-[#888886] uppercase border-b border-[#E5E5E3] sticky top-0 bg-white select-none">
+          <thead
+            class="text-[10px] text-[#888886] uppercase border-b border-[#E5E5E3] sticky top-0 bg-white select-none">
             <tr>
               <th class="py-1.5 px-2">Waktu</th>
               <th class="py-1.5 px-2">Severity</th>
@@ -564,7 +745,8 @@
           </thead>
           <tbody id="easy-alerts-tbody" class="divide-y divide-[#E5E5E3]">
             <tr>
-              <td colspan="6" class="py-6 text-center text-[#888886] font-sans">Tidak ada anomali atau ancaman keamanan aktif.</td>
+              <td colspan="6" class="py-6 text-center text-[#888886] font-sans">Tidak ada anomali atau ancaman keamanan
+                aktif.</td>
             </tr>
           </tbody>
         </table>
@@ -574,16 +756,22 @@
   </div>
 
   <!-- MODAL: ADD / EDIT DEVICE PROFILE (HYBRID SSH REMOTE & WINDOWS PUSH AGENT) -->
-  <div id="device-profile-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
-    <div class="card p-6 max-w-lg w-full shadow-lg space-y-4 bg-white border border-[#E5E5E3] max-h-[92vh] overflow-y-auto">
+  <div id="device-profile-modal"
+    class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+    <div
+      class="card p-6 max-w-lg w-full shadow-lg space-y-4 bg-white border border-[#E5E5E3] max-h-[92vh] overflow-y-auto">
       <div class="flex items-center justify-between border-b border-[#E5E5E3] pb-3">
         <div class="flex items-center space-x-2">
           <svg class="w-4 h-4 text-[#0A0A0A]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path>
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"
+              d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z">
+            </path>
           </svg>
-          <h3 id="modal-profile-title" class="text-sm font-bold text-[#0A0A0A]">Profil Endpoint &amp; Metode Koneksi</h3>
+          <h3 id="modal-profile-title" class="text-sm font-bold text-[#0A0A0A]">Profil Endpoint &amp; Metode Koneksi
+          </h3>
         </div>
-        <button id="close-profile-modal-btn" type="button" class="text-[#888886] hover:text-[#0A0A0A] text-xl leading-none">&times;</button>
+        <button id="close-profile-modal-btn" type="button"
+          class="text-[#888886] hover:text-[#0A0A0A] text-xl leading-none">&times;</button>
       </div>
 
       <form id="device-profile-form" class="space-y-3.5 text-xs">
@@ -593,11 +781,14 @@
         <!-- Connection Method Switcher -->
         <div id="modal-method-selector-wrap" class="space-y-1.5">
           <label class="form-label">Metode Monitoring:</label>
-          <div class="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#F4F4F2] border border-[#E5E5E3] font-mono text-[11px]">
-            <button type="button" id="btn-method-ssh" onclick="setProfileMethodMode('SSH_REMOTE')" class="py-1.5 px-2.5 rounded-lg font-bold bg-white text-[#0A0A0A] shadow-sm transition">
+          <div
+            class="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#F4F4F2] border border-[#E5E5E3] font-mono text-[11px]">
+            <button type="button" id="btn-method-ssh" onclick="setProfileMethodMode('SSH_REMOTE')"
+              class="py-1.5 px-2.5 rounded-lg font-bold bg-white text-[#0A0A0A] shadow-sm transition">
               SSH Remote (Linux/Win)
             </button>
-            <button type="button" id="btn-method-agent" onclick="setProfileMethodMode('PUSH_AGENT')" class="py-1.5 px-2.5 rounded-lg font-medium text-[#888886] hover:text-[#0A0A0A] transition">
+            <button type="button" id="btn-method-agent" onclick="setProfileMethodMode('PUSH_AGENT')"
+              class="py-1.5 px-2.5 rounded-lg font-medium text-[#888886] hover:text-[#0A0A0A] transition">
               Push Agent (Win 10/11)
             </button>
           </div>
@@ -605,7 +796,8 @@
 
         <div>
           <label class="form-label">Nama Alias Endpoint:</label>
-          <input type="text" id="modal-node-name" placeholder="contoh: PC Kasir 1 / Server Ubuntu" class="form-input" required>
+          <input type="text" id="modal-node-name" placeholder="contoh: PC Kasir 1 / Server Ubuntu" class="form-input"
+            required>
         </div>
 
         <!-- SSH-SPECIFIC FIELDS -->
@@ -617,13 +809,15 @@
             </div>
             <div>
               <label class="form-label">Port SSH:</label>
-              <input type="number" id="modal-node-port" placeholder="22" value="22" class="form-input font-mono" required>
+              <input type="number" id="modal-node-port" placeholder="22" value="22" class="form-input font-mono"
+                required>
             </div>
           </div>
 
           <div>
             <label class="form-label">Username SSH Windows/Linux:</label>
-            <input type="text" id="modal-node-user" placeholder="contoh: acer atau ubuntu" class="form-input font-mono" required>
+            <input type="text" id="modal-node-user" placeholder="contoh: acer atau ubuntu" class="form-input font-mono"
+              required>
           </div>
 
           <div class="p-3 rounded-xl bg-[#F9F9F7] border border-[#E5E5E3] space-y-1.5">
@@ -631,58 +825,76 @@
               <label class="form-label mb-0">Password SSH:</label>
               <span id="modal-pwd-status" class="badge badge-success text-[10px]">Baru</span>
             </div>
-            <input type="password" id="modal-node-password" autocomplete="new-password" placeholder="•••••••• (isi jika baru / ingin ganti)" class="form-input font-mono tracking-widest select-none">
-            <p class="text-[10px] text-[#888886] italic">* Password disimpan di server Vault dan tidak dapat dilihat kembali.</p>
+            <input type="password" id="modal-node-password" autocomplete="new-password"
+              placeholder="•••••••• (isi jika baru / ingin ganti)"
+              class="form-input font-mono tracking-widest select-none">
+            <p class="text-[10px] text-[#888886] italic">* Password disimpan di server Vault dan tidak dapat dilihat
+              kembali.</p>
           </div>
         </div>
 
         <!-- PUSH AGENT INFO & CREDENTIALS BOX -->
-        <div id="agent-info-hint" class="hidden p-3 rounded-xl bg-[#F9F9F7] border border-[#E5E5E3] text-[11px] text-[#4A4A48] space-y-1">
+        <div id="agent-info-hint"
+          class="hidden p-3 rounded-xl bg-[#F9F9F7] border border-[#E5E5E3] text-[11px] text-[#4A4A48] space-y-1">
           <div class="font-bold text-[#0A0A0A]">Mode Push Agent Windows 10 &amp; 11 (Pre-Register)</div>
-          <p>Tidak perlu IP statis, tidak perlu Python, dan tidak perlu buka port SSH di PC target. Klik <b>Simpan Profil</b> untuk membuat <b>Node ID &amp; Agent Token</b>.</p>
+          <p>Tidak perlu IP statis, tidak perlu Python, dan tidak perlu buka port SSH di PC target. Klik <b>Simpan
+              Profil</b> untuk membuat <b>Node ID &amp; Agent Token</b>.</p>
         </div>
 
-        <div id="agent-credentials-box" class="hidden p-3.5 rounded-xl bg-[#F0FDF4] border border-[#BBF7D0] space-y-2.5">
+        <div id="agent-credentials-box"
+          class="hidden p-3.5 rounded-xl bg-[#F0FDF4] border border-[#BBF7D0] space-y-2.5">
           <div class="flex items-center justify-between">
-            <span class="text-[11px] font-bold text-[#15803D] font-mono uppercase">Kredensial Push Agent (Siap Disalin)</span>
-            <button type="button" id="btn-regen-agent-token" class="text-[10px] font-mono underline text-[#166534] hover:text-[#0A0A0A]">Regenerate Token</button>
+            <span class="text-[11px] font-bold text-[#15803D] font-mono uppercase">Kredensial Push Agent (Siap
+              Disalin)</span>
+            <button type="button" id="btn-regen-agent-token"
+              class="text-[10px] font-mono underline text-[#166534] hover:text-[#0A0A0A]">Regenerate Token</button>
           </div>
           <div class="space-y-2 font-mono text-[11px]">
             <div>
               <span class="text-[10px] text-[#4A4A48] block mb-0.5">1. URL Server Dashboard:</span>
               <div class="flex items-center gap-1.5">
-                <input type="text" id="modal-agent-server-url" readonly class="form-input py-1 text-[11px] font-mono bg-white flex-1 select-all">
-                <button type="button" onclick="copyEasyText(document.getElementById('modal-agent-server-url').value, this)" class="btn btn-ghost btn-sm text-[10px] border border-[#BBF7D0] bg-white">Copy</button>
+                <input type="text" id="modal-agent-server-url" readonly
+                  class="form-input py-1 text-[11px] font-mono bg-white flex-1 select-all">
+                <button type="button"
+                  onclick="copyEasyText(document.getElementById('modal-agent-server-url').value, this)"
+                  class="btn btn-ghost btn-sm text-[10px] border border-[#BBF7D0] bg-white">Copy</button>
               </div>
             </div>
             <div>
               <span class="text-[10px] text-[#4A4A48] block mb-0.5">2. Node ID:</span>
               <div class="flex items-center gap-1.5">
-                <input type="text" id="modal-agent-node-id" readonly class="form-input py-1 text-[11px] font-mono bg-white flex-1 select-all">
-                <button type="button" onclick="copyEasyText(document.getElementById('modal-agent-node-id').value, this)" class="btn btn-ghost btn-sm text-[10px] border border-[#BBF7D0] bg-white">Copy</button>
+                <input type="text" id="modal-agent-node-id" readonly
+                  class="form-input py-1 text-[11px] font-mono bg-white flex-1 select-all">
+                <button type="button" onclick="copyEasyText(document.getElementById('modal-agent-node-id').value, this)"
+                  class="btn btn-ghost btn-sm text-[10px] border border-[#BBF7D0] bg-white">Copy</button>
               </div>
             </div>
             <div>
               <span class="text-[10px] text-[#4A4A48] block mb-0.5">3. Agent Token:</span>
               <div class="flex items-center gap-1.5">
-                <input type="text" id="modal-agent-token" readonly class="form-input py-1 text-[11px] font-mono bg-white flex-1 select-all">
-                <button type="button" onclick="copyEasyText(document.getElementById('modal-agent-token').value, this)" class="btn btn-ghost btn-sm text-[10px] border border-[#BBF7D0] bg-white">Copy</button>
+                <input type="text" id="modal-agent-token" readonly
+                  class="form-input py-1 text-[11px] font-mono bg-white flex-1 select-all">
+                <button type="button" onclick="copyEasyText(document.getElementById('modal-agent-token').value, this)"
+                  class="btn btn-ghost btn-sm text-[10px] border border-[#BBF7D0] bg-white">Copy</button>
               </div>
             </div>
           </div>
           <p class="text-[10px] text-[#166534] pt-1 border-t border-[#BBF7D0]/70">
-            Jalankan <code class="font-mono font-bold">agent_windows\install_agent_1click.bat</code> di PC Windows 10/11 target, lalu masukkan 3 data di atas.
+            Jalankan <code class="font-mono font-bold">agent_windows\install_agent_1click.bat</code> di PC Windows 10/11
+            target, lalu masukkan 3 data di atas.
           </p>
         </div>
 
         <div class="grid grid-cols-2 gap-3">
           <div>
             <label id="modal-interval-label" class="form-label">Interval Polling (Detik):</label>
-            <input type="number" step="0.5" min="1" id="modal-node-interval" placeholder="2.0" value="2.0" class="form-input font-mono" required>
+            <input type="number" step="0.5" min="1" id="modal-node-interval" placeholder="2.0" value="2.0"
+              class="form-input font-mono" required>
           </div>
           <div class="flex items-end pb-1">
             <label class="flex items-center space-x-2 cursor-pointer text-[#4A4A48] font-semibold text-xs">
-              <input type="checkbox" id="modal-node-enabled" checked class="w-4 h-4 rounded text-[#0A0A0A] border-[#E5E5E3] focus:ring-0">
+              <input type="checkbox" id="modal-node-enabled" checked
+                class="w-4 h-4 rounded text-[#0A0A0A] border-[#E5E5E3] focus:ring-0">
               <span>Aktifkan Monitoring</span>
             </label>
           </div>

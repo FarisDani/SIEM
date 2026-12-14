@@ -1208,10 +1208,12 @@ function renderProcessesTable() {
   if (sWinTitle) {
     if (activeWin && activeWin.trim() !== '') {
       sWinTitle.innerText = activeWin;
-      sWinTitle.className = 'font-bold text-xs text-[#0A0A0A] truncate max-w-xl';
+      sWinTitle.title = activeWin;
+      sWinTitle.className = 'font-bold text-xs text-[#0A0A0A] w-full break-words leading-snug';
     } else {
       sWinTitle.innerText = 'Desktop / Tidak ada jendela interaktif terbuka';
-      sWinTitle.className = 'font-normal italic text-xs text-[#888886] truncate max-w-xl';
+      sWinTitle.title = '';
+      sWinTitle.className = 'font-normal italic text-xs text-[#888886] w-full break-words leading-snug';
     }
   }
   if (sWinBadge) {

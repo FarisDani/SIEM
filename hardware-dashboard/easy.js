@@ -19,6 +19,95 @@ let easyCurrentSocketTab = 'est';
 let cachedSocketsEst = [];
 let cachedSocketsListen = [];
 
+const easyCardFlipState = { cpu: false, ram: false, storage: false, network: false };
+const nodeSessionStats = {};
+
+function toggleEasyCardFlip(cardKey) {
+  easyCardFlipState[cardKey] = !easyCardFlipState[cardKey];
+  const isBack = !!easyCardFlipState[cardKey];
+  const frontEl = document.getElementById(`card-${cardKey}-front`);
+  const backEl = document.getElementById(`card-${cardKey}-back`);
+  const btnEl = document.getElementById(`btn-flip-${cardKey}`);
+  if (frontEl) frontEl.classList.toggle('hidden', isBack);
+  if (backEl) backEl.classList.toggle('hidden', !isBack);
+  if (btnEl) {
+    btnEl.innerText = isBack ? 'Ringkas ↺' : 'Detail ↻';
+    btnEl.classList.toggle('bg-[#0A0A0A]', isBack);
+    btnEl.classList.toggle('text-white', isBack);
+    btnEl.classList.toggle('border-[#0A0A0A]', isBack);
+  }
+}
+window.toggleEasyCardFlip = toggleEasyCardFlip;
+
+function pushStatSample(bucket, val) {
+  if (val == null || Number.isNaN(Number(val))) return;
+  const n = Number(val);
+  if (bucket.count === 0) {
+    bucket.min = n;
+    bucket.max = n;
+    bucket.sum = n;
+    bucket.count = 1;
+  } else {
+    if (n < bucket.min) bucket.min = n;
+    if (n > bucket.max) bucket.max = n;
+    bucket.sum += n;
+    bucket.count += 1;
+  }
+}
+
+function makeEmptyStatBucket() {
+  return { min: null, max: null, sum: 0, count: 0 };
+}
+
+function getOrUpdateNodeSessionStats(nodeId, metrics) {
+  if (!nodeId) return null;
+  if (!nodeSessionStats[nodeId]) {
+    const st = {
+      cpuLoad: makeEmptyStatBucket(),
+      cpuTemp: makeEmptyStatBucket(),
+      ramPct: makeEmptyStatBucket(),
+      ramUsed: makeEmptyStatBucket(),
+      diskAct: makeEmptyStatBucket(),
+      diskRead: makeEmptyStatBucket(),
+      diskWrite: makeEmptyStatBucket(),
+      netRx: makeEmptyStatBucket(),
+      netTx: makeEmptyStatBucket(),
+      seededFromTs: false
+    };
+    const ts = metrics.ts || {};
+    if (Array.isArray(ts.cpu)) ts.cpu.forEach(v => pushStatSample(st.cpuLoad, v));
+    if (Array.isArray(ts.ram)) ts.ram.forEach(v => pushStatSample(st.ramPct, v));
+    if (Array.isArray(ts.disk)) ts.disk.forEach(v => pushStatSample(st.diskAct, v));
+    if (Array.isArray(ts.net_rx)) ts.net_rx.forEach(v => pushStatSample(st.netRx, v));
+    if (Array.isArray(ts.net_tx)) ts.net_tx.forEach(v => pushStatSample(st.netTx, v));
+    st.seededFromTs = true;
+    nodeSessionStats[nodeId] = st;
+  }
+  const st = nodeSessionStats[nodeId];
+  pushStatSample(st.cpuLoad, metrics.cpuLoad);
+  if (metrics.cpuTemp != null && metrics.cpuTemp > 0) pushStatSample(st.cpuTemp, metrics.cpuTemp);
+  pushStatSample(st.ramPct, metrics.ramPct);
+  pushStatSample(st.ramUsed, metrics.ramUsed);
+  pushStatSample(st.diskAct, metrics.diskAct);
+  pushStatSample(st.diskRead, metrics.diskRead);
+  pushStatSample(st.diskWrite, metrics.diskWrite);
+  pushStatSample(st.netRx, metrics.rxVal);
+  pushStatSample(st.netTx, metrics.txVal);
+  return st;
+}
+
+function fmtMinAvgMax(b, dec = 1, unit = '') {
+  if (!b || b.count === 0 || b.min == null) return '—';
+  const avg = b.sum / b.count;
+  return `${b.min.toFixed(dec)} / ${avg.toFixed(dec)} / ${b.max.toFixed(dec)}${unit}`;
+}
+
+function fmtAvgMax(b, dec = 1, unit = '') {
+  if (!b || b.count === 0 || b.max == null) return '—';
+  const avg = b.sum / b.count;
+  return `${avg.toFixed(dec)} / ${b.max.toFixed(dec)}${unit}`;
+}
+
 function sortEasyProcs(col) {
   if (easySortCol === col) {
     easySortDir = easySortDir === 'desc' ? 'asc' : 'desc';
@@ -460,6 +549,23 @@ function updateUI(data) {
   const tNetValEl = document.getElementById('trend-net-val');
   if (tNetValEl) tNetValEl.innerText = `${rxVal.toFixed(1)} KB/s`;
 
+  // Update Session Min/Avg/Max & Flip Back-Side Details
+  const st = getOrUpdateNodeSessionStats(data.nodeId || activeNodeId, {
+    cpuLoad,
+    cpuTemp,
+    ramPct,
+    ramUsed,
+    diskAct,
+    diskRead,
+    diskWrite,
+    rxVal,
+    txVal,
+    ts
+  });
+  updateEasyBackCards(data, st, {
+    cpu, sysSpecs, ram, modules, storageDisks, partitions, net, peakRx, peakTx, discards, errors
+  });
+
   // Discrete GPU Strip (Conditional)
   const gpu = data.gpu || {};
   const gpuCard = document.getElementById('discrete-gpu-card');
@@ -480,10 +586,12 @@ function updateUI(data) {
   if (winTitleEl) {
     if (activeWin && activeWin.trim() !== '') {
       winTitleEl.innerText = activeWin;
-      winTitleEl.className = 'font-bold text-xs text-[#0A0A0A] truncate max-w-xs md:max-w-md';
+      winTitleEl.title = activeWin;
+      winTitleEl.className = 'font-bold text-xs text-[#0A0A0A] w-full break-words leading-snug';
     } else {
       winTitleEl.innerText = 'Desktop / Tidak ada jendela interaktif terbuka';
-      winTitleEl.className = 'font-normal italic text-xs text-[#888886] truncate max-w-xs md:max-w-md';
+      winTitleEl.title = '';
+      winTitleEl.className = 'font-normal italic text-xs text-[#888886] w-full break-words leading-snug';
     }
   }
   if (winPidEl) {
@@ -499,6 +607,11 @@ function updateUI(data) {
   cachedSocketsEst = data.establishedSockets || rawActive.filter(s => s.State === 'ESTABLISHED');
   cachedSocketsListen = data.listeningSockets || rawActive.filter(s => s.State === 'LISTENING');
   renderEasySockets();
+
+  const sockBreakEl = document.getElementById('net-sockets-breakdown');
+  if (sockBreakEl) {
+    sockBreakEl.innerText = `${cachedSocketsEst.length} EST • ${cachedSocketsListen.length} LISTEN`;
+  }
 
   // Zona 4: Windows Event Stream & Safety Alerts
   cachedEvents = data.osEventLogs || [];
@@ -871,6 +984,153 @@ function filterEasyEvents(filter) {
   renderEasyEventsTable();
 }
 window.filterEasyEvents = filterEasyEvents;
+
+function updateEasyBackCards(data, st, ctx) {
+  // 1. CPU Back View
+  const cpuStatsLoad = document.getElementById('cpu-stats-load');
+  if (cpuStatsLoad && st) cpuStatsLoad.innerText = fmtMinAvgMax(st.cpuLoad, 1, '%');
+
+  const cpuStatsTemp = document.getElementById('cpu-stats-temp');
+  if (cpuStatsTemp && st) {
+    cpuStatsTemp.innerText = st.cpuTemp.count > 0 ? fmtMinAvgMax(st.cpuTemp, 1, '°C') : 'N/A';
+  }
+
+  const loadAvgEl = document.getElementById('cpu-loadavg-text');
+  if (loadAvgEl) {
+    const la = ctx.cpu.loadAvg;
+    loadAvgEl.innerText = Array.isArray(la) && la.length > 0 ? la.map(x => Number(x).toFixed(2)).join(' / ') : '—';
+  }
+
+  const clockEl = document.getElementById('cpu-clock-text');
+  if (clockEl) {
+    const mhz = ctx.cpu.maxClockMhz || ctx.sysSpecs.maxClockMhz || ctx.sysSpecs.cpuBaseClock;
+    clockEl.innerText = mhz ? `${mhz} MHz` : '—';
+  }
+
+  const coresGrid = document.getElementById('cpu-all-cores-grid');
+  if (coresGrid) {
+    const coreLoads = ctx.cpu.coreLoads || [];
+    if (coreLoads.length > 0) {
+      coresGrid.innerHTML = coreLoads.map((c, idx) => {
+        const cIdx = c.Core != null ? c.Core : idx;
+        const pct = Number(c.LoadPct != null ? c.LoadPct : (c.loadPct || 0));
+        const barCol = pct >= 85 ? 'bg-rose-500' : (pct >= 70 ? 'bg-amber-500' : 'bg-[#16A34A]');
+        return `
+          <div class="p-1.5 rounded bg-[#F9F9F7] border border-[#E5E5E3]">
+            <div class="flex justify-between items-center text-[9px] mb-0.5">
+              <span class="text-[#888886]">Core ${cIdx}</span>
+              <span class="font-bold text-[#0A0A0A]">${pct.toFixed(0)}%</span>
+            </div>
+            <div class="w-full bg-[#E5E5E3] rounded-full h-1 overflow-hidden">
+              <div class="${barCol} h-1 rounded-full" style="width: ${Math.min(100, Math.max(0, pct))}%;"></div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    } else {
+      coresGrid.innerHTML = '<div class="col-span-2 text-[#888886] italic text-[9px]">Menunggu data per-core (siklus inventori)...</div>';
+    }
+  }
+
+  // 2. RAM Back View
+  const ramStatsPct = document.getElementById('ram-stats-pct');
+  if (ramStatsPct && st) ramStatsPct.innerText = fmtMinAvgMax(st.ramPct, 1, '%');
+
+  const ramStatsGb = document.getElementById('ram-stats-gb');
+  if (ramStatsGb && st) ramStatsGb.innerText = fmtMinAvgMax(st.ramUsed, 1, ' GB');
+
+  const commitEl = document.getElementById('ram-commit-text');
+  if (commitEl) {
+    const cUsed = ctx.ram.committedGb != null ? Number(ctx.ram.committedGb).toFixed(1) : '—';
+    const cLim = ctx.ram.commitLimitGb != null ? Number(ctx.ram.commitLimitGb).toFixed(1) : '—';
+    commitEl.innerText = `${cUsed} / ${cLim} GB`;
+  }
+
+  const swapEl = document.getElementById('ram-swap-text');
+  if (swapEl) {
+    const sUsed = ctx.ram.swapUsedGb != null ? Number(ctx.ram.swapUsedGb).toFixed(1) : '—';
+    const sTot = ctx.ram.swapTotalGb != null ? Number(ctx.ram.swapTotalGb).toFixed(1) : '—';
+    swapEl.innerText = `${sUsed} / ${sTot} GB`;
+  }
+
+  const cacheEl = document.getElementById('ram-cache-text');
+  if (cacheEl) {
+    cacheEl.innerText = ctx.ram.cacheGb != null ? `${Number(ctx.ram.cacheGb).toFixed(2)} GB` : '—';
+  }
+
+  const ramModsEl = document.getElementById('ram-modules-detail');
+  if (ramModsEl) {
+    if (ctx.modules && ctx.modules.length > 0) {
+      ramModsEl.innerHTML = ctx.modules.map((m, idx) => `
+        <div class="p-1.5 rounded bg-[#F9F9F7] border border-[#E5E5E3] flex items-center justify-between gap-2 text-[9px]">
+          <div class="min-w-0">
+            <div class="font-bold text-[#0A0A0A] truncate">${escapeHtml(m.slot || `Stick ${idx + 1}`)} (${m.capacityGb || '?'} GB)</div>
+            <div class="text-[#888886] truncate">${escapeHtml(m.partNumber || m.manufacturer || 'Physical RAM')}</div>
+          </div>
+          <span class="shrink-0 font-bold text-[#0A0A0A]">${m.speedMhz || '—'} MHz</span>
+        </div>
+      `).join('');
+    } else {
+      ramModsEl.innerHTML = '<div class="text-[#888886] italic text-[9px]">Detail slot SMBIOS belum tersedia.</div>';
+    }
+  }
+
+  // 3. Storage Back View
+  const stActEl = document.getElementById('storage-stats-act');
+  if (stActEl && st) stActEl.innerText = fmtMinAvgMax(st.diskAct, 1, '%');
+
+  const stReadEl = document.getElementById('storage-stats-read');
+  if (stReadEl && st) stReadEl.innerText = fmtAvgMax(st.diskRead, 2, ' MB/s');
+
+  const stWriteEl = document.getElementById('storage-stats-write');
+  if (stWriteEl && st) stWriteEl.innerText = fmtAvgMax(st.diskWrite, 2, ' MB/s');
+
+  const stDrivesEl = document.getElementById('storage-drives-detail');
+  if (stDrivesEl) {
+    if (ctx.storageDisks && ctx.storageDisks.length > 0) {
+      stDrivesEl.innerHTML = ctx.storageDisks.map(d => {
+        const dParts = (d.partitions && d.partitions.length > 0)
+          ? d.partitions.map(p => `${p.drive} (${p.usedPct}% / ${p.totalGb}G)`).join(', ')
+          : '';
+        return `
+          <div class="p-1.5 rounded bg-[#F9F9F7] border border-[#E5E5E3] space-y-0.5 text-[9px]">
+            <div class="flex justify-between items-center gap-1">
+              <span class="font-bold text-[#0A0A0A] truncate">${escapeHtml(d.model || 'Storage Drive')}</span>
+              <span class="shrink-0 text-emerald-700 font-bold">${escapeHtml(d.status || d.health || 'OK')}</span>
+            </div>
+            <div class="text-[#888886] flex justify-between">
+              <span>${escapeHtml(d.interface || d.mediaType || 'Fixed')} • ${d.sizeGb || '—'} GB</span>
+              ${d.temp != null ? `<span>${d.temp}°C</span>` : ''}
+            </div>
+            ${dParts ? `<div class="text-[#4A4A48] truncate">${escapeHtml(dParts)}</div>` : ''}
+          </div>
+        `;
+      }).join('');
+    } else if (ctx.partitions && ctx.partitions.length > 0) {
+      stDrivesEl.innerHTML = ctx.partitions.map(p => `
+        <div class="p-1.5 rounded bg-[#F9F9F7] border border-[#E5E5E3] flex justify-between text-[9px]">
+          <span class="font-bold text-[#0A0A0A]">${escapeHtml(p.drive)} (${escapeHtml(p.fileSystem || 'NTFS')})</span>
+          <span class="text-[#888886]">${p.usedGb} / ${p.totalGb} GB (${p.usedPct}%)</span>
+        </div>
+      `).join('');
+    } else {
+      stDrivesEl.innerHTML = '<div class="text-[#888886] italic text-[9px]">Tidak ada drive terdeteksi.</div>';
+    }
+  }
+
+  // 4. Network Back View
+  const netStatsRx = document.getElementById('net-stats-rx');
+  if (netStatsRx && st) netStatsRx.innerText = fmtMinAvgMax(st.netRx, 1, ' KB/s');
+
+  const netStatsTx = document.getElementById('net-stats-tx');
+  if (netStatsTx && st) netStatsTx.innerText = fmtMinAvgMax(st.netTx, 1, ' KB/s');
+
+  const netPeakDetail = document.getElementById('net-peak-detail');
+  if (netPeakDetail) netPeakDetail.innerText = `↓ ${ctx.peakRx.toFixed(1)} / ↑ ${ctx.peakTx.toFixed(1)} KB/s`;
+
+  const netHealthDetail = document.getElementById('net-health-detail');
+  if (netHealthDetail) netHealthDetail.innerText = `Discards: ${ctx.discards} • Errors: ${ctx.errors}`;
+}
 
 // Clipboard Copy Helper with Instant Visual Feedback
 async function copyEasyText(text, btn) {
