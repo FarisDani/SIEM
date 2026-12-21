@@ -23,8 +23,8 @@ echo Mode       : Pre-Register (Cara A) - Hardened & Ringan
 echo Kebutuhan  : TIDAK perlu Python, TIDAK perlu buka port SSH / Firewall target
 echo.
 echo Pilih Tipe Perangkat Target:
-echo   [1] PC User / Laptop       (Berjalan saat User Login - baca Active Window)
-echo   [2] Windows Server / 24x7  (Berjalan saat Boot / SYSTEM - tanpa perlu login)
+echo   [1] PC User / Laptop       (At Log On - baca Active Window akun saat ini)
+echo   [2] Server / Multi-User    (At Startup / SYSTEM - jalan tanpa perlu login)
 echo.
 
 :ASK_MODE
@@ -82,6 +82,8 @@ echo [*] Menyalin file agent ke %INSTALL_DIR% ...
 if not exist "%INSTALL_DIR%" mkdir "%INSTALL_DIR%"
 copy /Y "%SRC_DIR%siem_push_agent.ps1" "%INSTALL_DIR%\siem_push_agent.ps1" >nul
 copy /Y "%SRC_DIR%run_agent_silent.vbs" "%INSTALL_DIR%\run_agent_silent.vbs" >nul
+if exist "%SRC_DIR%LibreHardwareMonitorLib.dll" copy /Y "%SRC_DIR%LibreHardwareMonitorLib.dll" "%INSTALL_DIR%\LibreHardwareMonitorLib.dll" >nul
+if exist "%SRC_DIR%HidSharp.dll" copy /Y "%SRC_DIR%HidSharp.dll" "%INSTALL_DIR%\HidSharp.dll" >nul
 
 if not exist "%INSTALL_DIR%\siem_push_agent.ps1" (
     color 0c

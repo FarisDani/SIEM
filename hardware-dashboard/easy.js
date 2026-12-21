@@ -404,12 +404,17 @@ function updateUI(data) {
   document.getElementById('cpu-progress-bar').style.width = `${Math.min(100, Math.max(0, cpuLoad))}%`;
   document.getElementById('cpu-cores-text').innerText = `${cpu.cores || sysSpecs.cores || '—'} Cores • ${cpu.threads || sysSpecs.threads || '—'} Threads`;
 
-  const cpuTemp = cpu.temp;
+  const rawCpuTemp = cpu.temp;
+  const isStaticAcpi = (rawCpuTemp === 27.9 && cpu.tempSource !== 'LHM');
+  const cpuTemp = isStaticAcpi ? null : rawCpuTemp;
   const tempBadge = document.getElementById('cpu-temp-badge');
   const tempVal = document.getElementById('cpu-temp-val');
   if (cpuTemp != null) {
+    const srcTag = cpu.tempSource ? ` (${cpu.tempSource})` : '';
     tempVal.innerText = `${cpuTemp.toFixed(1)}°C`;
+    tempVal.title = `Sensor Suhu CPU${srcTag}`;
     tempBadge.innerText = `${cpuTemp.toFixed(1)}°C`;
+    tempBadge.title = `Sensor Suhu CPU${srcTag}`;
     if (cpuTemp >= 80) {
       tempBadge.className = "badge badge-danger font-mono text-xs font-bold";
       tempVal.className = "text-xl font-bold font-mono mt-0.5 text-rose-600";
@@ -421,8 +426,12 @@ function updateUI(data) {
       tempVal.className = "text-xl font-bold font-mono mt-0.5 text-[#16A34A]";
     }
   } else {
-    tempVal.innerText = '—°C';
-    tempBadge.innerText = 'N/A';
+    tempVal.innerText = isStaticAcpi ? 'N/A*' : '—°C';
+    tempVal.title = isStaticAcpi ? 'Sensor BIOS ACPI statis 27.9°C (bukan suhu inti CPU asli)' : 'Sensor suhu tidak tersedia';
+    tempVal.className = "text-xl font-bold font-mono mt-0.5 text-[#888886]";
+    tempBadge.innerText = isStaticAcpi ? 'ACPI Statis' : 'N/A';
+    tempBadge.title = tempVal.title;
+    tempBadge.className = "badge badge-neutral font-mono text-xs font-bold";
   }
 
   // Card 2: Memory RAM (Stick Count without dividing / hardcoding stick capacities)
@@ -576,6 +585,52 @@ function updateUI(data) {
     document.getElementById('gpu-vram-text').innerText = gpu.vramGb ? `${gpu.vramGb} GB Dedicated` : 'Dedicated';
   } else {
     gpuCard.classList.add('hidden');
+  }
+
+  // Preventive Health / Anti-Matot Strip (Conditional)
+  const ph = data.preventiveHealth;
+  const phCard = document.getElementById('preventive-health-card');
+  if (phCard) {
+    if (ph && typeof ph === 'object') {
+      phCard.classList.remove('hidden');
+      const phBadge = document.getElementById('prev-health-badge');
+      const phReason = document.getElementById('prev-health-reason');
+      const score = ph.score || 'HEALTHY';
+      if (phBadge) {
+        if (score === 'CRITICAL') {
+          phBadge.className = 'badge badge-danger text-[10px] font-bold';
+          phBadge.innerText = 'RISIKO MATOT';
+        } else if (score === 'WARNING') {
+          phBadge.className = 'badge badge-warning text-[10px] font-bold';
+          phBadge.innerText = 'PERLU CEK';
+        } else {
+          phBadge.className = 'badge badge-success text-[10px] font-bold';
+          phBadge.innerText = 'UNIT SEHAT';
+        }
+      }
+      if (phReason) {
+        const reasons = Array.isArray(ph.reasons) ? ph.reasons : [];
+        phReason.innerText = reasons.length > 0 ? reasons.join(' • ') : 'Tidak ada indikasi kerusakan hardware / mati mendadak.';
+      }
+      const kpEl = document.getElementById('prev-kp-val');
+      if (kpEl) kpEl.innerText = `${ph.unexpectedShutdowns7d || 0}x`;
+      const whEl = document.getElementById('prev-whea-val');
+      if (whEl) whEl.innerText = `${(ph.wheaErrors7d || 0) + (ph.bsod7d || 0)}x`;
+      const ssdEl = document.getElementById('prev-ssd-val');
+      if (ssdEl) ssdEl.innerText = `${ph.maxDiskWearPct != null ? ph.maxDiskWearPct + '%' : '—'} / ${ph.totalDiskErrors || 0}`;
+      const batWrap = document.getElementById('prev-bat-wrap');
+      const batEl = document.getElementById('prev-bat-val');
+      if (batWrap && batEl) {
+        if (ph.batteryHealthPct != null) {
+          batWrap.classList.remove('hidden');
+          batEl.innerText = `${ph.batteryHealthPct}%`;
+        } else {
+          batWrap.classList.add('hidden');
+        }
+      }
+    } else {
+      phCard.classList.add('hidden');
+    }
   }
 
   // Active Foreground Window Spotlight

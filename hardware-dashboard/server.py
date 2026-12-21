@@ -3032,6 +3032,15 @@ def ingest_push_agent_telemetry(node, payload, client_ip):
                     curr["cpu_temp"] = round(t_val, 1)
             except Exception:
                 pass
+        if fast.get("cpuTempSource") is not None:
+            curr["cpu_temp_source"] = str(fast.get("cpuTempSource"))
+        if fast.get("gpuTemp") is not None:
+            try:
+                gt_val = float(fast.get("gpuTemp"))
+                if 20.0 <= gt_val <= 120.0:
+                    curr["gpu_temp"] = round(gt_val, 1)
+            except Exception:
+                pass
 
         f_ram = fast.get("ram")
         if isinstance(f_ram, dict) and f_ram.get("totalGb"):
@@ -3130,13 +3139,15 @@ def ingest_push_agent_telemetry(node, payload, client_ip):
             curr["battery_info"] = raw_battery
         if ev_logs:
             curr["os_event_logs"] = ev_logs
+        if isinstance(inv.get("PreventiveHealth"), dict):
+            curr["preventive_health"] = inv.get("PreventiveHealth")
 
         raw_gpu_smi = inv.get("GpuSmi", [])
         if raw_gpu_smi:
             smi_items = raw_gpu_smi if isinstance(raw_gpu_smi, list) else [raw_gpu_smi]
             if smi_items:
                 primary_smi = smi_items[0]
-                if primary_smi.get("TempC") is not None:
+                if primary_smi.get("TempC") is not None and float(primary_smi.get("TempC") or 0) > 0:
                     curr["gpu_temp"] = primary_smi.get("TempC")
                 if primary_smi.get("PowerW") is not None:
                     curr["gpu_power"] = primary_smi.get("PowerW")
@@ -3356,6 +3367,7 @@ def get_node_telemetry_snapshot(node_id):
             "maxClockMhz": system_specs.get("maxClockMhz"),
             "l3CacheMb": system_specs.get("l3CacheMb"),
             "temp": data.get("cpu_temp"),
+            "tempSource": data.get("cpu_temp_source"),
             "loadPct": cpu_load_val,
             "load": cpu_load_val,
             "loadAvg": data.get("load_avg") or update_node_load_avg(node_id, cpu_load_val, system_specs.get("cores") or 4),
@@ -3426,6 +3438,7 @@ def get_node_telemetry_snapshot(node_id):
             "auditStatus": "SECURE",
             "securityLogsCount": len([e for e in os_event_logs if e.get("logName") == "Security"])
         },
+        "preventiveHealth": data.get("preventive_health"),
         "simulationMode": sim_mode,
         "timestamp": time.strftime("%Y-%m-%d %H:%M:%S")
     }

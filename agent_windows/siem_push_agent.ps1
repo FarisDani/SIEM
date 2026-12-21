@@ -85,8 +85,31 @@ if (-not $DryRun) {
 
 $endpointUrl = "$serverUrl/api/agent/push"
 $hostName = $env:COMPUTERNAME
+$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $logDir = if (-not $DryRun -and $ConfigPath) { Split-Path -Parent $ConfigPath } else { "" }
 $healthLogPath = if ($logDir) { Join-Path $logDir "agent_health.log" } else { "" }
+
+# Initialize LibreHardwareMonitorLib.dll if bundled (provides real CPU/GPU/Storage temps)
+$script:lhmComputer = $null
+$script:lhmLoaded = $false
+$lhmDllPath = Join-Path $scriptDir "LibreHardwareMonitorLib.dll"
+if (-not (Test-Path $lhmDllPath) -and $logDir) {
+    $lhmDllPath = Join-Path $logDir "LibreHardwareMonitorLib.dll"
+}
+if (Test-Path $lhmDllPath) {
+    try {
+        Add-Type -Path $lhmDllPath -ErrorAction Stop
+        $script:lhmComputer = New-Object LibreHardwareMonitor.Hardware.Computer
+        $script:lhmComputer.IsCpuEnabled = $true
+        $script:lhmComputer.IsGpuEnabled = $true
+        $script:lhmComputer.IsStorageEnabled = $false
+        $script:lhmComputer.Open()
+        $script:lhmLoaded = $true
+    } catch {
+        $script:lhmComputer = $null
+        $script:lhmLoaded = $false
+    }
+}
 
 # Helper: Rolling Diagnostic Logger (Max 1 MB)
 function Write-AgentLog {
@@ -182,11 +205,57 @@ $script:prevNetTime = $null
 $script:peakRxKbps = 0.0
 $script:peakTxKbps = 0.0
 $script:lastCpuTemp = $null
+$script:lastCpuTempSource = $null
+$script:lastGpuTemp = $null
+$script:thermalHighCount = 0
 $script:lastTempCheckTs = 0.0
 $script:lastAcpiFailTs = 0.0
 $script:cachedLanIp = $null
 $script:lastLanIpTs = 0.0
+$script:cachedPrevHealth = $null
+$script:lastPrevHealthTs = 0.0
 $script:lastFastTimings = @{}
+
+function Read-LhmSensors {
+    $out = @{ CpuTemp = $null; GpuTemp = $null }
+    if (-not $script:lhmLoaded -or $null -eq $script:lhmComputer) { return $out }
+    try {
+        $pkgTemp = $null
+        $coreTemps = @()
+        foreach ($hw in $script:lhmComputer.Hardware) {
+            $hw.Update()
+            if ($hw.HardwareType -eq [LibreHardwareMonitor.Hardware.HardwareType]::Cpu) {
+                foreach ($s in $hw.Sensors) {
+                    if ($s.SensorType -eq [LibreHardwareMonitor.Hardware.SensorType]::Temperature -and $null -ne $s.Value) {
+                        $val = [math]::Round([double]$s.Value, 1)
+                        if ($val -ge 20.0 -and $val -le 115.0) {
+                            if ($s.Name -match 'CPU Package|Core Average|Core Max|Tctl/Tdie') {
+                                if ($s.Name -match 'CPU Package|Tctl/Tdie') { $pkgTemp = $val }
+                                else { $coreTemps += $val }
+                            } elseif ($s.Name -notmatch 'Distance to TjMax') {
+                                $coreTemps += $val
+                            }
+                        }
+                    }
+                }
+            } elseif ($hw.HardwareType -eq [LibreHardwareMonitor.Hardware.HardwareType]::GpuNvidia -or
+                      $hw.HardwareType -eq [LibreHardwareMonitor.Hardware.HardwareType]::GpuAmd -or
+                      $hw.HardwareType -eq [LibreHardwareMonitor.Hardware.HardwareType]::GpuIntel) {
+                foreach ($s in $hw.Sensors) {
+                    if ($s.SensorType -eq [LibreHardwareMonitor.Hardware.SensorType]::Temperature -and $null -ne $s.Value) {
+                        $val = [math]::Round([double]$s.Value, 1)
+                        if ($val -ge 20.0 -and $val -le 115.0 -and $null -eq $out.GpuTemp) {
+                            $out.GpuTemp = $val
+                        }
+                    }
+                }
+            }
+        }
+        if ($null -ne $pkgTemp) { $out.CpuTemp = $pkgTemp }
+        elseif ($coreTemps.Count -gt 0) { $out.CpuTemp = ($coreTemps | Measure-Object -Maximum).Maximum }
+    } catch {}
+    return $out
+}
 
 function Collect-FastTelemetry {
     $swAll = [System.Diagnostics.Stopwatch]::StartNew()
@@ -229,22 +298,38 @@ function Collect-FastTelemetry {
     $tCounters = [math]::Round($sw.Elapsed.TotalSeconds, 2)
     $sw.Restart()
 
-    # 2. CPU Temp (polled every 15s to save an extra Get-Counter call each cycle; 60s ACPI cooldown)
+    # 2. CPU Temp (Priority 1: LHM real MSR sensor; Priority 2: ACPI Thermal Zone every 15s)
     $nowUnix = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     if (($nowUnix - $script:lastTempCheckTs) -ge 15 -or $null -eq $script:lastCpuTemp) {
         $script:lastTempCheckTs = $nowUnix
         $newTemp = $null
-        try {
-            $tzc = (Get-Counter '\Thermal Zone Information(*)\Temperature' -ErrorAction SilentlyContinue).CounterSamples
-            if ($tzc) {
-                $validTemps = @()
-                foreach ($t in $tzc) {
-                    $deg = [math]::Round([double]$t.CookedValue - 273.15, 1)
-                    if ($deg -ge 24.0 -and $deg -le 115.0) { $validTemps += $deg }
+        $newSrc = $null
+
+        $lhmVals = Read-LhmSensors
+        if ($null -ne $lhmVals.CpuTemp) {
+            $newTemp = $lhmVals.CpuTemp
+            $newSrc = "LHM"
+        }
+        if ($null -ne $lhmVals.GpuTemp) {
+            $script:lastGpuTemp = $lhmVals.GpuTemp
+        }
+
+        if ($null -eq $newTemp) {
+            try {
+                $tzc = (Get-Counter '\Thermal Zone Information(*)\Temperature' -ErrorAction SilentlyContinue).CounterSamples
+                if ($tzc) {
+                    $validTemps = @()
+                    foreach ($t in $tzc) {
+                        $deg = [math]::Round([double]$t.CookedValue - 273.15, 1)
+                        if ($deg -ge 24.0 -and $deg -le 115.0) { $validTemps += $deg }
+                    }
+                    if ($validTemps.Count -gt 0) {
+                        $newTemp = ($validTemps | Measure-Object -Maximum).Maximum
+                        $newSrc = "ACPI"
+                    }
                 }
-                if ($validTemps.Count -gt 0) { $newTemp = ($validTemps | Measure-Object -Maximum).Maximum }
-            }
-        } catch {}
+            } catch {}
+        }
         if ($null -eq $newTemp -and ($nowUnix - $script:lastAcpiFailTs) -ge 60) {
             try {
                 $acpi = Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction SilentlyContinue
@@ -254,12 +339,21 @@ function Collect-FastTelemetry {
                         $deg = [math]::Round(([double]$a.CurrentTemperature / 10.0) - 273.15, 1)
                         if ($deg -ge 24.0 -and $deg -le 115.0) { $validAcpi += $deg }
                     }
-                    if ($validAcpi.Count -gt 0) { $newTemp = ($validAcpi | Measure-Object -Maximum).Maximum }
+                    if ($validAcpi.Count -gt 0) {
+                        $newTemp = ($validAcpi | Measure-Object -Maximum).Maximum
+                        $newSrc = "ACPI"
+                    }
                 }
             } catch {}
             if ($null -eq $newTemp) { $script:lastAcpiFailTs = $nowUnix }
         }
-        if ($null -ne $newTemp) { $script:lastCpuTemp = $newTemp }
+        if ($null -ne $newTemp) {
+            $script:lastCpuTemp = $newTemp
+            $script:lastCpuTempSource = $newSrc
+            if ($newTemp -ge 85.0 -and ($newSrc -eq "LHM" -or $newTemp -ne 27.9)) {
+                $script:thermalHighCount++
+            }
+        }
     }
     $cpuTemp = $script:lastCpuTemp
     $tTemp = [math]::Round($sw.Elapsed.TotalSeconds, 2)
@@ -366,6 +460,8 @@ function Collect-FastTelemetry {
     return [PSCustomObject]@{
         cpuLoadPct = $cpuLoad
         cpuTemp = $cpuTemp
+        cpuTempSource = $script:lastCpuTempSource
+        gpuTemp = $script:lastGpuTemp
         ram = [PSCustomObject]@{
             totalGb = $totRamGb
             freeGb = $freeRamGb
@@ -738,6 +834,108 @@ function Collect-FullInventory {
         }
     } catch {}
 
+    # 12. Preventive Health (Cached every 10 minutes to avoid 10s StorageReliability delay every 60s)
+    $nowUnixPh = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    if ($null -eq $script:cachedPrevHealth -or ($nowUnixPh - $script:lastPrevHealthTs) -ge 600) {
+        $script:lastPrevHealthTs = $nowUnixPh
+        $since7d = (Get-Date).AddDays(-7)
+    $kpCount = 0; $kpLast = ""
+    try {
+        $kpEvents = Get-WinEvent -FilterHashtable @{LogName='System'; Id=@(41, 6008); StartTime=$since7d} -MaxEvents 20 -ErrorAction SilentlyContinue
+        if ($kpEvents) {
+            $kpArr = @($kpEvents)
+            $kpCount = $kpArr.Count
+            $kpLast = $kpArr[0].TimeCreated.ToString('yyyy-MM-dd HH:mm')
+        }
+    } catch {}
+
+    $wheaCount = 0; $bsodCount = 0
+    try {
+        $wheaEvents = Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Microsoft-Windows-WHEA-Logger'; StartTime=$since7d} -MaxEvents 20 -ErrorAction SilentlyContinue
+        if ($wheaEvents) { $wheaCount = @($wheaEvents).Count }
+    } catch {}
+    try {
+        $bsodEvents = Get-WinEvent -FilterHashtable @{LogName='System'; Id=1001; StartTime=$since7d} -MaxEvents 10 -ErrorAction SilentlyContinue
+        if ($bsodEvents) {
+            $bsodCount = @($bsodEvents | Where-Object { $_.ProviderName -match 'BugCheck|WER' }).Count
+        }
+    } catch {}
+
+    # Battery Health % (Laptops)
+    $batHealthPct = $null; $batDesign = $null; $batFull = $null
+    if ($batObj.HasBattery) {
+        try {
+            $bStat = Get-CimInstance -Namespace root/wmi -ClassName BatteryStaticData -ErrorAction SilentlyContinue | Select-Object -First 1
+            $bFull = Get-CimInstance -Namespace root/wmi -ClassName BatteryFullChargedCapacity -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($bStat -and $bFull -and $bStat.DesignedCapacity -gt 0 -and $bFull.FullChargedCapacity -gt 0) {
+                $batDesign = [int]$bStat.DesignedCapacity
+                $batFull = [int]$bFull.FullChargedCapacity
+                $batHealthPct = [math]::Round([math]::Min(100.0, ($batFull / $batDesign) * 100.0), 1)
+            }
+        } catch {}
+    }
+
+    # SSD / Disk Reliability & Wear Level
+    $diskHealthItems = @()
+    $maxWearPct = 0
+    $totalDiskErrors = 0
+    try {
+        $pDisks = Get-PhysicalDisk -ErrorAction SilentlyContinue
+        if ($pDisks) {
+            foreach ($pd in $pDisks) {
+                $rel = $pd | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue
+                $wear = if ($rel -and $null -ne $rel.Wear) { [int]$rel.Wear } else { $null }
+                $rErr = if ($rel -and $null -ne $rel.ReadErrorsTotal) { [int64]$rel.ReadErrorsTotal } else { 0 }
+                $wErr = if ($rel -and $null -ne $rel.WriteErrorsTotal) { [int64]$rel.WriteErrorsTotal } else { 0 }
+                $dTemp = if ($rel -and $null -ne $rel.Temperature -and $rel.Temperature -gt 0) { [int]$rel.Temperature } else { $null }
+                if ($null -ne $wear -and $wear -gt $maxWearPct) { $maxWearPct = $wear }
+                $totalDiskErrors += ($rErr + $wErr)
+                $diskHealthItems += [PSCustomObject]@{
+                    name = $pd.FriendlyName
+                    healthStatus = [string]$pd.HealthStatus
+                    wearPct = $wear
+                    tempC = $dTemp
+                    readErrors = $rErr
+                    writeErrors = $wErr
+                }
+            }
+        }
+    } catch {}
+
+    $reasons = @()
+    $healthScore = "HEALTHY"
+    if ($kpCount -ge 2 -or $wheaCount -ge 1 -or $bsodCount -ge 1 -or $totalDiskErrors -gt 0) {
+        $healthScore = "CRITICAL"
+    } elseif ($kpCount -eq 1 -or $script:thermalHighCount -ge 3 -or ($null -ne $batHealthPct -and $batHealthPct -lt 45) -or $maxWearPct -ge 80) {
+        $healthScore = "WARNING"
+    }
+    if ($kpCount -gt 0) { $reasons += "Mati mendadak (Kernel-Power 41/6008): ${kpCount}x (7 hari)" }
+    if ($wheaCount -gt 0) { $reasons += "WHEA Hardware Error: ${wheaCount}x (7 hari)" }
+    if ($bsodCount -gt 0) { $reasons += "Blue Screen (BSOD): ${bsodCount}x (7 hari)" }
+    if ($totalDiskErrors -gt 0) { $reasons += "Disk Read/Write Errors: $totalDiskErrors" }
+    if ($null -ne $batHealthPct -and $batHealthPct -lt 45) { $reasons += "Kesehatan baterai rendah: ${batHealthPct}%" }
+    if ($maxWearPct -ge 80) { $reasons += "Keausan SSD tinggi: ${maxWearPct}%" }
+    if ($script:thermalHighCount -gt 0) { $reasons += "Suhu >=85C terdeteksi ${script:thermalHighCount}x" }
+
+        $script:cachedPrevHealth = [PSCustomObject]@{
+            score = $healthScore
+            reasons = $reasons
+            unexpectedShutdowns7d = $kpCount
+            lastUnexpectedShutdown = $kpLast
+            wheaErrors7d = $wheaCount
+            bsod7d = $bsodCount
+            thermalHighCount = $script:thermalHighCount
+            batteryHealthPct = $batHealthPct
+            maxDiskWearPct = $maxWearPct
+            totalDiskErrors = $totalDiskErrors
+            disks = $diskHealthItems
+        }
+    }
+    $prevHealth = $script:cachedPrevHealth
+    if ($prevHealth) {
+        $prevHealth.thermalHighCount = $script:thermalHighCount
+    }
+
     return [PSCustomObject]@{
         Board = [PSCustomObject]@{ Manufacturer = $boardMfg; Product = $boardProd; BIOSVersion = $biosVer }
         CPU = [PSCustomObject]@{ Name = $cpuName; Cores = $cores; Threads = $threads; MaxClockMhz = $baseMhz; BaseMhz = $baseMhz; L3CacheKb = 0; CurrentVoltage = $null }
@@ -759,6 +957,7 @@ function Collect-FullInventory {
         TopProcesses = $topProcs
         Events = $events
         TasksSummary = [PSCustomObject]@{ TotalProcesses = $totalProcs; TotalThreads = $totalThreads }
+        PreventiveHealth = $prevHealth
     }
 }
 
@@ -780,6 +979,7 @@ while ($true) {
     $loopStart = Get-Date
     if (-not $TestOnce -and -not $DryRun -and $loopStart.Hour -eq 3 -and $loopStart.Minute -eq 0 -and (($loopStart - $agentStartTime).TotalMinutes -ge 60)) {
         Write-AgentLog -Level "INFO" -Message "Daily 03:00 maintenance exit for clean memory refresh"
+        if ($script:lhmComputer) { try { $script:lhmComputer.Close() } catch {} }
         exit 0
     }
     $currentJson = $null

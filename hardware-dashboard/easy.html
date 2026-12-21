@@ -574,6 +574,21 @@
       </div>
     </div>
 
+    <!-- PREVENTIVE HEALTH / ANTI-MATOT STRIP (Muncul Jika Node Mengirim Data PreventiveHealth) -->
+    <div id="preventive-health-card"
+      class="hidden card p-3.5 border border-[#E5E5E3] bg-white shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs font-mono">
+      <div class="flex items-center space-x-2.5">
+        <span id="prev-health-badge" class="badge badge-success text-[10px] font-bold">UNIT SEHAT</span>
+        <span class="text-[#888886]" id="prev-health-reason">Tidak ada indikasi kerusakan hardware / mati mendadak.</span>
+      </div>
+      <div class="flex flex-wrap items-center gap-3 text-[11px] text-[#888886]">
+        <span>Mati Mendadak (7h): <b id="prev-kp-val" class="text-[#0A0A0A]">0x</b></span>
+        <span>WHEA/BSOD (7h): <b id="prev-whea-val" class="text-[#0A0A0A]">0x</b></span>
+        <span>SSD Wear/Err: <b id="prev-ssd-val" class="text-[#0A0A0A]">0% / 0</b></span>
+        <span id="prev-bat-wrap" class="hidden">Battery Health: <b id="prev-bat-val" class="text-[#0A0A0A]">—%</b></span>
+      </div>
+    </div>
+
 
     <!-- ZONA 3: ACTIVE PROCESSES & FOREGROUND WINDOW SENTINEL -->
     <div class="card p-4 border border-[#E5E5E3] bg-white shadow-sm space-y-3">
